@@ -406,8 +406,6 @@ jobs:
       - name: Offline tests
         run: |
           python3 scripts/test_gate_scripts.py
-          python3 scripts/test_deploy_olcrtc_vds.py
-          python3 scripts/test_provision_salutejazz.py
 
       # The runner's own shellcheck: Ubuntu 24.04's 0.9.0, older than a pip or
       # brew install and stricter in places (SC2015 on `a && b || c`), so check
@@ -416,8 +414,8 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --version
-          shellcheck -x scripts/olcrtc-pin.sh scripts/gate-*.sh scripts/deploy-olcrtc-vds.sh deploy/remote-deploy.sh deploy/remote-publish.sh
-          for f in scripts/olcrtc-pin.sh scripts/gate-*.sh scripts/deploy-olcrtc-vds.sh deploy/remote-deploy.sh deploy/remote-publish.sh; do bash -n "$f"; done
+          shellcheck -x scripts/olcrtc-pin.sh scripts/gate-*.sh
+          for f in scripts/olcrtc-pin.sh scripts/gate-*.sh; do bash -n "$f"; done
 
   apple-compile:
     # On a change to the shared Kotlin, and on request. Anything else would

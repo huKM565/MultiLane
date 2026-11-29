@@ -1,4 +1,4 @@
-# Адаптивный scheduler комнат MultiGhostlane
+# Адаптивный scheduler комнат MultiLane
 
 ## Цель
 

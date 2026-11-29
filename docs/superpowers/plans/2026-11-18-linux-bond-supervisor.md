@@ -213,11 +213,11 @@ git commit -m "feat: enable linux four room tunnels"
 ### Task 5: Release gate и Linux AppImage
 
 **Files:**
-- No new product files; outputs в `desktopApp/build/` и `~/Загрузки`.
+- No new product files; outputs в `desktopApp/build/` и `/path/to/artifacts`.
 
 **Interfaces:**
-- Consumes: Tasks 1–4, pinned `/home/hukm/olcrtc-release`, sing-box 1.13.14 и Xray 26.7.11.
-- Produces: `~/Загрузки/IlyukhaLine-1.0.472-amd64.AppImage`.
+- Consumes: Tasks 1–4, pinned `/path/to/olcrtc`, sing-box 1.13.14 и Xray 26.7.11.
+- Produces: `/path/to/artifacts/IlyukhaLine-1.0.472-amd64.AppImage`.
 
 - [ ] **Step 1: Запустить полный compile/test gate**
 
@@ -229,14 +229,14 @@ Expected: PASS.
 Подготовить `desktopApp/src/main/resources/native/sing-box` через `scripts/build-singbox.sh` и `xray` из pinned архива. Run:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 OLCRTC_REPO=/home/hukm/olcrtc-release APPIMAGETOOL=<verified-appimagetool> ./gradlew --no-daemon -Polcbox.version=1.0.472 :desktopApp:packageReleaseLinuxAppImage --stacktrace
+APPIMAGE_EXTRACT_AND_RUN=1 OLCRTC_REPO=/path/to/olcrtc APPIMAGETOOL=<verified-appimagetool> ./gradlew --no-daemon -Polcbox.version=1.0.472 :desktopApp:packageReleaseLinuxAppImage --stacktrace
 ```
 
 Expected: `BUILD SUCCESSFUL` и `IlyukhaLine-1.0.472-amd64.AppImage`.
 
 - [ ] **Step 3: Проверить сам AppImage**
 
-Извлечь готовый образ, проверить `native/hev-socks5-tunnel-linux-amd64`, `native/olcrtc-linux-amd64`, `native/libolcrtc-linux-amd64.so`, `native/sing-box`, `native/xray`; `file` подтверждает x86-64 AppImage. Скопировать в `~/Загрузки`, удалить только созданные временные native-файлы и extraction-каталог.
+Извлечь готовый образ, проверить `native/hev-socks5-tunnel-linux-amd64`, `native/olcrtc-linux-amd64`, `native/libolcrtc-linux-amd64.so`, `native/sing-box`, `native/xray`; `file` подтверждает x86-64 AppImage. Скопировать в `/path/to/artifacts`, удалить только созданные временные native-файлы и extraction-каталог.
 
 - [ ] **Step 4: Hygiene и push**
 
@@ -248,7 +248,7 @@ Run: `git diff --check`, `git status --short`, secret scan. Ожидается �
 - No new product files; sanitized evidence в plan workspace.
 
 **Interfaces:**
-- Consumes: Task 5 AppImage и существующие Germany/Finland VDS.
+- Consumes: Task 5 AppImage и тестовые VDS.
 - Produces: подтверждённые TCP/UDP, M/V/J indicators, outage/recovery и завершение процессов.
 
 - [ ] **Step 1: Подтвердить polkit workaround**
@@ -257,11 +257,11 @@ Run: `git diff --check`, `git status --short`, secret scan. Ожидается �
 
 - [ ] **Step 2: Проверить Mamba 4x и индикаторы**
 
-Запустить AppImage, выбрать Germany Mamba 4x. Expected: один pkexec для пула, Connected, `M1–M4` активны, TCP и UDP видны в свежих server-side Xray logs. Зафиксировать число вызовов polkit именно для supervisor, не приписывать существующие TUN-запросы пулу.
+Запустить AppImage, выбрать тестовый профиль Mamba 4x. Expected: один pkexec для пула, Connected, `M1–M4` активны, TCP и UDP видны в свежих server-side Xray logs. Зафиксировать число вызовов polkit именно для supervisor, не приписывать существующие TUN-запросы пулу.
 
 - [ ] **Step 3: Проверить потерю и восстановление m1**
 
-На Germany выполнить `systemctl stop ilyukhaline-olcrtc@m1.service` по SSH и установить EXIT-trap, который гарантированно запустит её обратно через 60 секунд и при прерывании. Текущий `room-outage` не использовать: он принимает только `j1–j4`. Expected: `M1` красный, остальные пути несут трафик, нет нового pkexec; после restart `M1` зелёный, TUN не сброшен. Подтвердить все `m*` active и снять trap.
+На тестовой VDS выполнить `systemctl stop olcrtc-room-example-1.service` по SSH и установить EXIT-trap, который гарантированно запустит её обратно через 60 секунд и при прерывании. Expected: `M1` красный, остальные пути несут трафик, нет нового pkexec; после restart `M1` зелёный, TUN не сброшен. Подтвердить все `m*` active и снять trap.
 
 - [ ] **Step 4: Smoke VK и SaluteJazz**
 

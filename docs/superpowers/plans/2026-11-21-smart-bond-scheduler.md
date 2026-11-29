@@ -307,7 +307,7 @@ git commit -m "feat: use adaptive bond scheduling on desktop"
 - Artifacts: существующие build output paths, без новых report/scaffolding files в репозитории.
 
 **Interfaces:**
-- Consumes: все Tasks 1–5 и существующие Germany/Finland комнаты.
+- Consumes: все Tasks 1–5 и тестовые комнаты.
 - Produces: проверенные Android APK и Linux AppImage; измеренный verdict adaptive против roundRobin.
 
 - [ ] **Step 1: Запустить полный standard verification**
@@ -323,7 +323,7 @@ Expected: BUILD SUCCESSFUL, все XML test reports имеют zero failures/err
 - [ ] **Step 2: Собрать Android APK**
 
 ```bash
-ANDROID_HOME=/home/hukm/Android/Sdk ANDROID_SDK_ROOT=/home/hukm/Android/Sdk OLCRTC_REPO=/home/hukm/olcrtc-release \
+ANDROID_HOME=$HOME/Android/Sdk ANDROID_SDK_ROOT=$HOME/Android/Sdk OLCRTC_REPO=/path/to/olcrtc \
   ./gradlew -Polcbox.version=1.0.472 -Polcbox.versionCode=472 :androidApp:assembleGithubRelease --stacktrace
 ```
 
@@ -334,11 +334,11 @@ Expected: BUILD SUCCESSFUL и подписанный release APK в сущест
 Сохранить существующий пользовательский AppImage под другим именем, не перезаписывая его. Собрать candidate:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 OLCRTC_REPO=/home/hukm/olcrtc-release APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}" \
+APPIMAGE_EXTRACT_AND_RUN=1 OLCRTC_REPO=/path/to/olcrtc APPIMAGETOOL="${APPIMAGETOOL:-appimagetool}" \
   ./gradlew --no-daemon -Polcbox.version=1.0.472 :desktopApp:packageReleaseLinuxAppImage --stacktrace
 ```
 
-Expected: BUILD SUCCESSFUL и `IlyukhaLine-1.0.472-amd64.AppImage`. Скопировать candidate под отдельным именем с суффиксом `adaptive` в `~/Загрузки`; старый AppImage оставить для A/B. Проверить наличие pinned olcRTC, sing-box, Xray, hev и корректную архитектуру.
+Expected: BUILD SUCCESSFUL и `IlyukhaLine-1.0.472-amd64.AppImage`. Скопировать candidate под отдельным именем с суффиксом `adaptive` в `/path/to/artifacts`; старый AppImage оставить для A/B. Проверить наличие pinned olcRTC, sing-box, Xray, hev и корректную архитектуру.
 
 - [ ] **Step 4: Проверить реальную разницу между комнатами**
 

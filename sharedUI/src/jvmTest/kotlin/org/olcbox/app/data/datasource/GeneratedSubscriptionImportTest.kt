@@ -1,6 +1,5 @@
 package org.olcbox.app.data.datasource
 
-import java.io.File
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,9 +7,9 @@ import kotlin.test.assertTrue
 
 class GeneratedSubscriptionImportTest {
     @Test
-    fun generatedFixtureImportsAsSixProfilesInTwoGroups() = runTest {
+    fun fixtureImportsAsSixProfilesInTwoGroups() = runTest {
         val source = LocationsRepositoryImplTest.FakeLocationsDataSource()
-        val body = File("../deploy/testdata/subscription.expected.txt").readText()
+        val body = requireNotNull(javaClass.getResource("/subscriptions/bonded-providers.txt")).readText()
 
         assertTrue(LocationsRepositoryImpl(source).importText(body))
 
@@ -19,17 +18,17 @@ class GeneratedSubscriptionImportTest {
         assertEquals(List(6) { 4 }, locations.map { it.bondedPaths().size })
         assertEquals(
             listOf(
-                "Mamba 4x (пойдет для мобильного интернета)",
-                "VK 4x (обход белых списков)",
+                "Mamba 4x",
+                "VK 4x",
                 "SaluteJazz 4x",
-                "Mamba 4x (пойдет для мобильного интернета)",
-                "VK 4x (обход белых списков)",
+                "Mamba 4x",
+                "VK 4x",
                 "SaluteJazz 4x",
             ),
             locations.map { it.name.substringAfter(" — ") },
         )
         assertEquals(
-            List(3) { "Германия" } + List(3) { "Финляндия" },
+            List(3) { "Region A" } + List(3) { "Region B" },
             source.stored!!.locations.map { it.metadata?.subscription?.name },
         )
         val jazz = locations.filter { it.name.endsWith("SaluteJazz 4x") }

@@ -12,10 +12,10 @@
 
 ## Архитектура на VDS и демультиплексирование
 
-На VDS (`48.102.174.150`) трафик всех 16 комнат `ilyukhaline-olcrtc@m1..m16` по-прежнему уходит на `127.0.0.1:10000`:
+На VDS трафик комнат направляется на `127.0.0.1:10000`:
 
-1. `ilyukhaline-xray.service` переносится с `127.0.0.1:10000` на `127.0.0.1:10002` с сохранением текущего UUID и конфигурации inbound.
-2. Поднимается `ilyukhaline-bondmux.service` (`/opt/ilyukhaline/bin/olcrtc -bondmux-server /etc/ilyukhaline/bondmux.yaml`) на `127.0.0.1:10000` с параметром `fallback: 127.0.0.1:10002` и списком разрешённых UUID из Xray. В отличие от покомнатных юнитов (`GOMAXPROCS=1`), сервис `bondmux` использует все доступные ядра CPU, `LimitNOFILE=65535` и `RestartSec=2s`.
+1. `olcrtc-xray.service` переносится с `127.0.0.1:10000` на `127.0.0.1:10002` с сохранением текущего UUID и конфигурации inbound.
+2. Поднимается `olcrtc-bondmux.service` (`/usr/local/bin/olcrtc -bondmux-server /etc/olcrtc/bondmux.yaml`) на `127.0.0.1:10000` с параметром `fallback: 127.0.0.1:10002` и списком разрешённых UUID из Xray. В отличие от покомнатных юнитов (`GOMAXPROCS=1`), сервис `bondmux` использует все доступные ядра CPU, `LimitNOFILE=65535` и `RestartSec=2s`.
 3. При каждом входящем TCP-подключении на `127.0.0.1:10000` сервер читает первые 4 байта с таймаутом `5 s`:
    - если префикс равен `MLB1` (`0x4D 0x4C 0x42 0x31`), соединение становится транспортным каналом (pipe) сессии `bondmux`;
    - иначе (VLESS начинается с байта версии `0x00`) сервер открывает соединение на `127.0.0.1:10002`, отправляет прочитанные 4 байта и прозрачно проксирует поток в Xray.
@@ -81,7 +81,7 @@
 - В `OlcrtcHandshakeRow.kt` добавляется `BondPacketMuxRow`, который выводится сразу под `OlcrtcHandshakeRow` в `ApplicationSettingsSheet.kt` (Desktop) и `AndroidAppSettingsSheets.kt` (Android) со строками `bond_packet_mux` / `bond_packet_mux_note` в `values`, `values-ru`, `values-fa`, `values-zh` (`strings.xml`).
 - В `multilane-cli` добавляется флаг `--packet-bond` в командах `run` и `connect`, поле `PacketBond bool` (`yaml:"packet_bond,omitempty"`) в `store.Selection` и проброс через `ipc` в `daemon`.
 
-### 2. Изменения в `/home/hukm/olcrtc-release` (форк `huKM565/olcrtc`) и CI пинах
+### 2. Изменения в репозитории olcRTC (форк `huKM565/olcrtc`) и CI пинах
 
 - Пакет `pkg/bondmux`: протокол, клиентский SOCKS5-мультиплексор (готовность `StartClient` наступает только после открытия локального SOCKS5 **и** успешного `MLB1`-хендшейка хотя бы одного pipe), планировщик, буфер пересборки и серверный демультиплексор.
 - `cmd/olcrtc`: флаги `olcrtc -bondmux-client <config.json>` (Desktop) и `olcrtc -bondmux-server <config.yaml>` (VDS).
@@ -114,7 +114,7 @@
    - `RoutingSettingsTest` и `LineSupervisionTest` (`bondPacketMux`);
    - `OlcboxVpnServiceNativeRunTest` и `DesktopBondIntegrationTest` (обе ветки: `bondMux` и `xrayCore`, проверки `isBondCarrierRunning()`);
    - тесты `cli/internal/engine/bond` и `cli/internal/daemon`.
-3. **Живой прогон на Польше (`48.102.174.150`, 16 комнат)**:
+3. **Живой прогон на тестовой VDS с 16 комнатами**:
    - проверка старого Xray-режима через демукс `10000 -> 10002`;
    - замер однопоточной скорости с включённым `bondmux` в TUN и прокси-режимах;
    - остановка 2–3 сервисов комнат на VDS во время активного скачивания с проверкой непрерывности соединения.

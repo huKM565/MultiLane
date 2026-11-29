@@ -1,0 +1,24 @@
+olcrtc://jitsi?datachannel@https://mamba.example.invalid/room-1#0101010101010101010101010101010101010101010101010101010101010101$Region A — Mamba 4x
+##group: Region A
+##rooms: https://mamba.example.invalid/room-2, https://mamba.example.invalid/room-3, https://mamba.example.invalid/room-4
+##bond-vless: vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none&encryption=none#VLESS
+olcrtc://vkcalls?vp8channel@https://vk.com/call/join/fake-room-1#0202020202020202020202020202020202020202020202020202020202020202$Region A — VK 4x
+##group: Region A
+##rooms: https://vk.com/call/join/fake-room-2, https://vk.com/call/join/fake-room-3, https://vk.com/call/join/fake-room-4
+##bond-vless: vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none&encryption=none#VLESS
+olcrtc://salutejazz?datachannel@room1:pass1word#0404040404040404040404040404040404040404040404040404040404040404$Region A — SaluteJazz 4x
+##group: Region A
+##rooms: room2:pass2word, room3:pass3word, room4:pass4word
+##bond-vless: vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none&encryption=none#VLESS
+olcrtc://jitsi?datachannel@https://mamba.example.invalid/room-1-b#0101010101010101010101010101010101010101010101010101010101010101$Region B — Mamba 4x
+##group: Region B
+##rooms: https://mamba.example.invalid/room-2-b, https://mamba.example.invalid/room-3-b, https://mamba.example.invalid/room-4-b
+##bond-vless: vless://22222222-2222-2222-2222-222222222222@127.0.0.1:10001?security=none&encryption=none#VLESS
+olcrtc://vkcalls?vp8channel@https://vk.com/call/join/fake-room-1-b#0202020202020202020202020202020202020202020202020202020202020202$Region B — VK 4x
+##group: Region B
+##rooms: https://vk.com/call/join/fake-room-2-b, https://vk.com/call/join/fake-room-3-b, https://vk.com/call/join/fake-room-4-b
+##bond-vless: vless://22222222-2222-2222-2222-222222222222@127.0.0.1:10001?security=none&encryption=none#VLESS
+olcrtc://salutejazz?datachannel@broom1:pass1word#0404040404040404040404040404040404040404040404040404040404040404$Region B — SaluteJazz 4x
+##group: Region B
+##rooms: broom2:pass2word, broom3:pass3word, broom4:pass4word
+##bond-vless: vless://22222222-2222-2222-2222-222222222222@127.0.0.1:10001?security=none&encryption=none#VLESS

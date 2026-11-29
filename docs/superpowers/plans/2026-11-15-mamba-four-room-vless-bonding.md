@@ -23,7 +23,7 @@
 - Do not use the modified `/tmp/olcrtc-src` checkout as the release engine source.
 - Balancing is per connection; do not claim packet-level bonding or aggregation of one TCP connection.
 - All four rooms are required for a successful start. Partial-start and switch cleanup must stop every component.
-- Work occurs in `/home/hukm/ghostlane-mamba-x4` on branch `mamba-x4-vless`; commit each completed task locally and publish only after verification.
+- Work occurs in `/path/to/multilane` on branch `mamba-x4-vless`; commit each completed task locally and publish only after verification.
 
 ## Review Focus
 
@@ -275,8 +275,8 @@ Expected: all tests and Android compilation pass. Inspect the changed service pa
 ### Task 5: Build, Package and Exercise the Deliverable
 
 **Files:**
-- Create outside source: `/home/hukm/Загрузки/Ghostlane-1.0.472-mamba-x4.apk`
-- Create outside source: `/home/hukm/Загрузки/Ghostlane-mamba-x4-vk-subscription.txt`
+- Create outside source: `/path/to/artifacts/Ghostlane-1.0.472-mamba-x4.apk`
+- Create outside source: `/path/to/artifacts/Ghostlane-mamba-x4-vk-subscription.txt`
 - Modify only local build inputs: `local.properties`, `androidApp/jniLibs/` as required by the existing build; no credential files in source documentation.
 
 **Interfaces:**
@@ -305,11 +305,11 @@ If the release requires local non-public app configuration, use the project's do
 
 - [ ] **Step 3: Align, sign and inspect the artifact**
 
-Run `zipalign` on the unsigned APK, sign the aligned APK with the existing local signing key where available, then run `zipalign -c -p 4` and `apksigner verify --verbose` on the final artifact. Confirm the required ABIs contain the newly built `libgojni.so` and the pinned sing-box/Xray libraries. Copy it to `/home/hukm/Загрузки/Ghostlane-1.0.472-mamba-x4.apk` and record its SHA-256.
+Run `zipalign` on the unsigned APK, sign the aligned APK with the existing local signing key where available, then run `zipalign -c -p 4` and `apksigner verify --verbose` on the final artifact. Confirm the required ABIs contain the newly built `libgojni.so` and the pinned sing-box/Xray libraries. Copy it to `/path/to/artifacts/Ghostlane-1.0.472-mamba-x4.apk` and record its SHA-256.
 
 - [ ] **Step 4: Generate the local subscription**
 
-Create `/home/hukm/Загрузки/Ghostlane-mamba-x4-vk-subscription.txt` with one Mamba profile using rooms `0dbe3813` through `0dbe3816`, the existing olcRTC key, `##bond-vless` pointing to the existing plain VLESS endpoint at `127.0.0.1:10000`, and one separate VK Calls link. Keep this credential-bearing file out of source and do not print its contents in logs or the final response.
+Create `/path/to/artifacts/Ghostlane-mamba-x4-vk-subscription.txt` with one Mamba profile using four example rooms `example-room-1` through `example-room-4`, the existing olcRTC key, `##bond-vless` pointing to the existing plain VLESS endpoint at `127.0.0.1:10000`, and one separate VK Calls link. Keep this credential-bearing file out of source and do not print its contents in logs or the final response.
 
 - [ ] **Step 5: Exercise the real scenario on Android**
 

@@ -71,14 +71,14 @@ Repeat Step 2, then run the full `:sharedUI:jvmTest`.
 ### Task 2: Build and Exercise the Android App
 
 **Files:**
-- Create outside source: `/home/hukm/Загрузки/ИлюхаLine-1.0.472-mamba-x4.apk`
+- Create outside source: `/path/to/artifacts/ИлюхаLine-1.0.472-mamba-x4.apk`
 
 **Interfaces:**
 - Consumes: Task 1 and the already completed Android bonded implementation.
 
 - [ ] **Step 1: Build the release**
 
-Run the standard local environment with `OLCRTC_REPO=/home/hukm/olcrtc-release` and `./gradlew -Polcbox.version=1.0.472 -Polcbox.versionCode=472 :sharedUI:jvmTest :androidApp:assembleGithubRelease --stacktrace`.
+Run the standard local environment with `OLCRTC_REPO=/path/to/olcrtc` and `./gradlew -Polcbox.version=1.0.472 -Polcbox.versionCode=472 :sharedUI:jvmTest :androidApp:assembleGithubRelease --stacktrace`.
 
 - [ ] **Step 2: Inspect and install**
 
@@ -151,7 +151,7 @@ Run the focused test, full JVM suite and real Xray smoke. Commit as `feat: bond 
 
 **Files:**
 - Create: `.github/workflows/ilyukhaline-windows.yml`
-- Create outside source: `/home/hukm/Загрузки/ИлюхаLine-1.0.472-windows-amd64.msi`, `.exe` and `-portable.zip`
+- Create outside source: `/path/to/artifacts/ИлюхаLine-1.0.472-windows-amd64.msi`, `.exe` and `-portable.zip`
 
 **Interfaces:**
 - Produces: Windows unsigned test artifacts with the ИлюхаLine package name and pinned native cores.
@@ -166,7 +166,7 @@ Run actionlint if available, otherwise parse YAML and inspect every referenced s
 
 - [ ] **Step 3: Build and inspect**
 
-Dispatch the workflow, wait for success, download artifacts to `~/Загрузки`, and verify names plus bundled olcRTC/sing-box/Xray. Record that Windows real-device execution remains unverified until run on Windows.
+Dispatch the workflow, wait for success, download artifacts to `/path/to/artifacts`, and verify names plus bundled olcRTC/sing-box/Xray. Record that Windows real-device execution remains unverified until run on Windows.
 
 - [ ] **Step 4: Final review**
 
