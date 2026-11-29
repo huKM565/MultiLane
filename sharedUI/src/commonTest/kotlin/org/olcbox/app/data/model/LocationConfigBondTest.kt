@@ -16,17 +16,21 @@ class LocationConfigBondTest {
     }
 
     @Test
-    fun duplicateRoomsCannotFormAFourRoomBond() {
+    fun compactBondUsesEachRoomOnce() {
         val config = bondedConfig(listOf("room-1", "room-2", "room-2", "room-4")).normalized()
 
         assertEquals(listOf("room-1", "room-2", "room-4"), config.bondedRooms())
-        assertFalse(config.isComplete())
+        assertTrue(config.isComplete())
     }
 
     @Test
-    fun bondRequiresExactlyFourRooms() {
-        assertFalse(bondedConfig(listOf("room-1", "room-2", "room-3")).isComplete())
-        assertFalse(bondedConfig(listOf("room-1", "room-2", "room-3", "room-4", "room-5")).isComplete())
+    fun bondAcceptsOneFiveAndOneThousandRooms() {
+        for (roomCount in listOf(1, 5, 1000)) {
+            val rooms = (1..roomCount).map { "room-$it" }
+            val config = bondedConfig(rooms)
+            assertTrue(config.isComplete(), "Expected a valid bond with $roomCount rooms")
+            assertEquals(rooms, config.bondedRooms())
+        }
     }
 
     @Test
@@ -97,9 +101,8 @@ class LocationConfigBondTest {
     }
 
     @Test
-    fun explicitBondRejectsWrongSizesDuplicateRoomsAndBlankKeys() {
-        assertFalse(bondedConfig().copy(bondedRoomConfigs = mixedPaths().take(3)).isComplete())
-        assertFalse(bondedConfig().copy(bondedRoomConfigs = mixedPaths().take(5)).isComplete())
+    fun explicitBondRejectsDuplicateRoomsAndBlankKeys() {
+        assertTrue(bondedConfig().copy(bondedRoomConfigs = mixedPaths().take(5)).isComplete())
         assertFalse(
             bondedConfig().copy(bondedRoomConfigs = mixedPaths().take(4) + mixedPaths().first())
                 .normalized().isComplete()

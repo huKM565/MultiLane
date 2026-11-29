@@ -343,10 +343,6 @@ func Entries(subURL string, lines []string) []Entry {
 				})
 			}
 		}
-		if len(rooms) < 1 || len(rooms) > 16 {
-			e.Problem = fmt.Sprintf("bond: expected 1..16 rooms, got %d", len(rooms))
-			continue
-		}
 		e.Olcrtc.BondRooms = rooms
 	}
 

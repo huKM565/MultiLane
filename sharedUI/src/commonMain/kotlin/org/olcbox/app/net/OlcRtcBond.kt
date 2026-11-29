@@ -1,105 +1,122 @@
 package org.olcbox.app.net
 
-import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 interface OlcRtcBondRuntime {
     fun start()
-    fun waitReady(timeoutMillis: Int)
-    fun stop(timeoutMillis: Int)
+    suspend fun waitReady(timeoutMillis: Int)
+    suspend fun stop(timeoutMillis: Int)
     fun isRunning(): Boolean
     fun requestOccupancy()
-    fun requestRoomState() {}
-    fun setDNS(servers: String)
+    fun requestRoomState() = Unit
+    fun setDNS(servers: String) = Unit
 }
 
 class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
-    @Volatile
-    private var readyIndexes: Set<Int> = emptySet()
+    private data class RoomAttempt(val initial: Boolean, val error: Exception?)
 
-    @Volatile
-    private var stopped = false
+    private val lifecycle = Mutex()
+    private val roomLocks = runtimes.map { Mutex() }
+    private val ready = MutableStateFlow<Set<Int>>(emptySet())
+    val readyRooms = ready.asStateFlow()
+    private var workers: Job? = null
 
     init {
-        require(runtimes.size == 4 || runtimes.size == 8 || runtimes.size == 12 || runtimes.size == 16) { "an olcRTC bond requires four, eight, twelve or sixteen runtimes" }
+        require(runtimes.isNotEmpty()) { "an olcRTC bond requires a runtime" }
     }
 
-    fun start(timeoutMillis: Int): List<Int> {
-        stopped = false
-        readyIndexes = emptySet()
-        var lastError: Throwable? = null
-        runtimes.forEachIndexed { index, runtime ->
-            if (stopped) {
-                runCatching { stop(timeoutMillis) }
-                return emptyList()
-            }
-            runCatching { runtime.start() }.onFailure { error ->
-                lastError = error
-                readyIndexes = readyIndexes - index
-                runCatching { runtime.stop(timeoutMillis) }
-            }
-        }
-        runtimes.forEachIndexed { index, runtime ->
-            if (stopped) {
-                runCatching { stop(timeoutMillis) }
-                return emptyList()
-            }
-            if (!runtime.isRunning()) return@forEachIndexed
-            try {
-                runtime.waitReady(timeoutMillis)
-                if (stopped) {
-                    runCatching { runtime.stop(timeoutMillis) }
-                    readyIndexes = readyIndexes - index
-                    return emptyList()
+    suspend fun start(
+        scope: CoroutineScope,
+        timeoutMillis: Int,
+        stopTimeoutMillis: Int = 5_000,
+    ): List<Int> {
+        val attempts = Channel<RoomAttempt>(Channel.UNLIMITED)
+        lifecycle.withLock {
+            check(workers == null) { "olcRTC bond is already started" }
+            workers = scope.launch {
+                runtimes.indices.forEach { index ->
+                    launch { maintainRoom(index, attempts, timeoutMillis, stopTimeoutMillis) }
                 }
-                readyIndexes = readyIndexes + index
-                return activeIndexes()
-            } catch (error: Throwable) {
-                lastError = error
-                readyIndexes = readyIndexes - index
-                runCatching { runtime.stop(timeoutMillis) }
-            }
+            }.also { it.invokeOnCompletion { attempts.close(it) } }
         }
-        if (activeIndexes().isEmpty()) {
-            runCatching { stop(timeoutMillis) }
+
+        try {
+            var lastError: Throwable? = null
+            var initialRooms = 0
+            while (initialRooms < runtimes.size) {
+                val attempt = attempts.receive()
+                if (attempt.initial) initialRooms++
+                lastError = attempt.error ?: lastError
+                val active = activeIndexes()
+                if (active.isNotEmpty()) return active
+            }
             throw lastError ?: IllegalStateException("no olcRTC rooms are ready")
+        } catch (error: Throwable) {
+            withContext(NonCancellable) { runCatching { stop(stopTimeoutMillis) } }
+            throw error
+        } finally {
+            attempts.close()
         }
-        return activeIndexes()
     }
 
-    fun recover(timeoutMillis: Int, isCancelled: () -> Boolean = { false }): List<Int> {
-        runtimes.forEachIndexed { index, runtime ->
-            if (stopped || isCancelled()) return activeIndexes()
-            if (index in readyIndexes && runtime.isRunning()) return@forEachIndexed
-            readyIndexes = readyIndexes - index
-            if (stopped || isCancelled()) return activeIndexes()
-            if (!runtime.isRunning()) {
-                runCatching { runtime.stop(timeoutMillis) }
-                if (stopped || isCancelled()) return activeIndexes()
-                runCatching { runtime.start() }
-                if (stopped || isCancelled()) {
-                    runCatching { runtime.stop(timeoutMillis) }
-                    return activeIndexes()
+    private suspend fun maintainRoom(
+        index: Int,
+        attempts: Channel<RoomAttempt>,
+        timeoutMillis: Int,
+        stopTimeoutMillis: Int,
+    ) {
+        val runtime = runtimes[index]
+        var firstAttempt = true
+        var retryDelayMillis = 1_000L
+        while (coroutineContext.isActive) {
+            val failure = try {
+                roomLocks[index].withLock {
+                    coroutineContext.ensureActive()
+                    runtime.start()
                 }
-            }
-            runCatching {
                 runtime.waitReady(timeoutMillis)
-            }.onSuccess {
-                if (stopped || isCancelled()) {
-                    runCatching { runtime.stop(timeoutMillis) }
-                    readyIndexes = readyIndexes - index
-                } else {
-                    readyIndexes = readyIndexes + index
-                }
-            }.onFailure {
-                readyIndexes = readyIndexes - index
-                runCatching { runtime.stop(timeoutMillis) }
+                coroutineContext.ensureActive()
+                ready.update { it + index }
+                null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                error
             }
-            if (stopped || isCancelled()) return activeIndexes()
+
+            if (firstAttempt || failure == null) attempts.trySend(RoomAttempt(firstAttempt, failure))
+            firstAttempt = false
+            if (failure == null) {
+                retryDelayMillis = 1_000L
+                while (runtime.isRunning()) delay(500)
+                ready.update { it - index }
+            } else {
+                roomLocks[index].withLock { runCatching { runtime.stop(stopTimeoutMillis) } }
+            }
+            delay(retryDelayMillis)
+            retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(15_000L)
         }
-        return activeIndexes()
     }
 
-    fun activeIndexes(): List<Int> = readyIndexes.filter { runtimes[it].isRunning() }.sorted()
+    fun activeIndexes(): List<Int> = ready.value.filter { runtimes[it].isRunning() }.sorted()
 
     fun requestOccupancy() {
         activeIndexes().forEach { index ->
@@ -108,19 +125,22 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
         }
     }
 
-    fun stop(timeoutMillis: Int) {
-        stopped = true
-        readyIndexes = emptySet()
-        var firstError: Throwable? = null
-        runtimes.forEach { runtime ->
-            try {
-                runtime.stop(timeoutMillis)
-            } catch (error: Throwable) {
-                if (firstError == null) firstError = error
+    suspend fun stop(timeoutMillis: Int) = withContext(NonCancellable) {
+        lifecycle.withLock {
+            val running = workers ?: return@withLock
+            running.cancel()
+            val results = coroutineScope {
+                runtimes.mapIndexed { index, runtime ->
+                    async {
+                        roomLocks[index].withLock { runCatching { runtime.stop(timeoutMillis) } }
+                    }
+                }.awaitAll()
             }
+            running.join()
+            ready.value = emptySet()
+            workers = null
+            results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
         }
-        readyIndexes = emptySet()
-        firstError?.let { throw it }
     }
 
     fun needsFullRecovery(): Boolean = activeIndexes().isEmpty()

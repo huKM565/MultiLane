@@ -8,36 +8,45 @@ import kotlin.test.assertFailsWith
 
 class BondPathPlannerTest {
     @Test
-    fun mixedProfileKeepsEveryPathAndAllocatesOneDistinctPortPerRoom() {
-        val paths = mixedPaths()
+    fun fiveRoomProfileKeepsEveryPathAndAllocatesOneDistinctPortPerRoom() {
+        val paths = mixedPaths().take(5)
         val config = config(paths)
-        val available = ArrayDeque((21081..21092).toList())
+        val available = ArrayDeque((21081..21085).toList())
 
         val plan = planBondPaths(config) { available.removeFirst() }
 
         assertEquals(paths, plan.paths)
-        assertEquals((21081..21092).toList(), plan.ports)
-        assertEquals(12, plan.ports.toSet().size)
+        assertEquals((21081..21085).toList(), plan.ports)
         assertEquals(
-            List(4) { "jitsi" } + List(4) { "vkcalls" } + List(4) { "telemost" },
+            List(4) { "jitsi" } + "vkcalls",
             plan.paths.map { it.provider }
         )
         assertEquals(
-            List(4) { "datachannel" } + List(8) { "vp8channel" },
+            List(4) { "datachannel" } + "vp8channel",
             plan.paths.map { it.transport }
         )
     }
 
     @Test
-    fun duplicateAllocatedPortFailsInsteadOfStartingTwoRoomsOnOneEndpoint() {
+    fun plannerRetriesAnAlreadyAllocatedPortAndKeepsAllOneThousandRooms() {
+        val paths = (1..1000).map {
+            BondRoomConfig("room-$it", "a".repeat(64), "jitsi", "datachannel")
+        }
+        val ports = (21081..22080).toList()
+        val available = ArrayDeque(listOf(ports.first()) + ports)
+
+        val plan = planBondPaths(config(paths)) { available.removeFirst() }
+
+        assertEquals(paths, plan.paths)
+        assertEquals(ports, plan.ports)
+    }
+
+    @Test
+    fun duplicatePortThatCannotBeReplacedFailsInsteadOfSharingAnEndpoint() {
         val config = config(mixedPaths().take(4))
-        var calls = 0
 
         assertFailsWith<IllegalArgumentException> {
-            planBondPaths(config) {
-                calls++
-                if (calls == 4) 21083 else 21080 + calls
-            }
+            planBondPaths(config) { 21081 }
         }
     }
 

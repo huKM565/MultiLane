@@ -11,13 +11,13 @@ import kotlin.test.assertTrue
 
 class DesktopOlcRtcBondTest {
     @Test
-    fun bondRequiresFourOrTwelveRoomsAndKeepsRunningUntilTheLastRoomStops() {
-        val rooms = rooms(4)
-        assertFailsWith<IllegalArgumentException> { DesktopOlcRtcBond(rooms(3)) }
-        assertFailsWith<IllegalArgumentException> { DesktopOlcRtcBond(rooms(5)) }
+    fun fiveRoomBondKeepsRunningUntilTheLastRoomStops() {
+        val rooms = rooms(5)
+        assertFailsWith<IllegalArgumentException> { DesktopOlcRtcBond(emptyList()) }
         val bond = DesktopOlcRtcBond(rooms)
         assertTrue(bond.isRunning())
-        (rooms[3].process as FakeProcess).alive = false
+        assertEquals(listOf(21081, 21082, 21083, 21084, 21085), bond.ports())
+        rooms.drop(3).forEach { (it.process as FakeProcess).alive = false }
         assertTrue(bond.isRunning())
         assertEquals(listOf(21081, 21082, 21083), bond.ports())
         assertEquals(listOf(0, 1, 2), bond.activeIndexes())
@@ -28,10 +28,10 @@ class DesktopOlcRtcBondTest {
     }
 
     @Test
-    fun bondSupportsSixteenRooms() {
-        val bond = DesktopOlcRtcBond(rooms(16))
+    fun bondKeepsThePortsOfAllOneThousandRooms() {
+        val bond = DesktopOlcRtcBond(rooms(1000))
         assertTrue(bond.isRunning())
-        assertEquals(16, bond.ports().size)
+        assertEquals((21081..22080).toList(), bond.ports())
     }
 
     @Test

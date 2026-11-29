@@ -149,62 +149,60 @@ class OlcboxVpnServiceNativeRunTest {
 
     @Test
     fun bondActivationReplaysCachedOccupancyAfterMarkingRoomsActive() {
-        for (name in listOf("startMobileBond", "refreshMobileBond")) {
-            val body = member(name)
-            val activations = Regex("""OlcboxVpnState\.setBondRooms\(activeRooms\)""").findAll(body).toList()
-            assertTrue(activations.isNotEmpty(), "$name does not activate bond rooms")
-            activations.forEach { activation ->
-                val replay = body.indexOf("bond.requestOccupancy()", activation.range.last)
-                assertTrue(replay > activation.range.last, "$name does not replay occupancy after activating a room")
-            }
+        val body = member("startMobileBond")
+        val activations = Regex("""OlcboxVpnState\.setBondRooms\((activeRooms|bond\.activeIndexes\(\))\)""")
+            .findAll(body).toList()
+        assertEquals(2, activations.size)
+        activations.forEach { activation ->
+            val replay = body.indexOf("bond.requestOccupancy()", activation.range.last)
+            assertTrue(replay > activation.range.last, "bond start does not replay occupancy after activating a room")
         }
     }
 
     @Test
-    fun adaptiveBondStartMeasuresActiveRoomsBeforeStartingTheCore() {
+    fun bondStartUsesAnUnmeasuredPlanAndLeavesDownloadsToBackgroundMaintenance() {
         val start = member("startMobileBond")
-        val planner = start.indexOf("val activePlan = planFullPoolAdaptiveBondCore(")
+        val planner = start.indexOf("val activePlan = planFullPoolBondCore(activeRooms, ports)")
         val core = start.indexOf("bondCorePlan = activePlan")
-        val ensured = start.indexOf("coroutineContext.ensureActive()", planner)
 
-        assertTrue(planner >= 0, "bond start does not measure its active rooms")
-        assertTrue(core > planner, "the adaptive plan does not reach startCore")
-        assertTrue(ensured > planner, "a cancelled start is not checked after its measurements")
+        assertTrue(planner >= 0, "bond start waits for speed measurements instead of using an initial plan")
+        assertTrue(core > planner, "the initial plan does not reach startCore")
+        assertFalse("HttpBondRoomProbe(" in start, "downloads are still on the startup path")
+        assertTrue("probeFullPool = false" in start, "a full Jitsi pool still waits for the occupancy probe")
 
         val coreBody = member("startCore")
         assertTrue("roomPorts = bondCorePlan.roomPorts" in coreBody)
         assertTrue("adaptive = bondCorePlan.scheduling" in coreBody)
-        assertTrue("bondBalancedPlan = null" in member("stopMobile"))
+        assertTrue("bondBalancedPlan = null" in member("stopMobileLocked"))
     }
 
     @Test
-    fun bondRefreshKeepsRunningFullPoolCoresAliveAcrossRoomChanges() {
-        val body = member("refreshMobileBond")
+    fun bondMeasurementsKeepRunningCoresWhenSchedulingIsUnchanged() {
+        val body = member("measureMobileBond")
 
-        assertTrue("val fullPoolRunning = bondBalancedPlan?.roomPorts == bondRoomPorts" in body)
-        assertTrue("if (fullPoolRunning) return@withLock" in body)
-        assertEquals(1, Regex("rebalanceMobileBond\\(").findAll(body).count())
-        assertTrue(body.indexOf("if (fullPoolRunning) return@withLock") < body.indexOf("rebalanceMobileBond("))
+        val unchanged = body.indexOf("if (activePlan.scheduling == previousPlan.scheduling) return@withLock")
+        assertTrue(unchanged >= 0 && unchanged < body.indexOf("rebalanceMobileBond("))
     }
 
     @Test
     fun bondRebalanceRestoresTheLastWorkingCoreAfterReplacementFailure() {
         val body = member("rebalanceMobileBond")
 
-        assertTrue("val previousPlan = bondBalancedPlan" in body)
         val replacement = body.indexOf("bondCorePlan = activePlan")
         val rollback = body.indexOf("bondCorePlan = previousPlan")
-        assertEquals(1, Regex("planFullPoolAdaptiveBondCore\\(").findAll(body).count())
+        assertFalse("measureBondRooms(" in body, "speed measurements must finish before taking the tunnel lock")
         assertTrue(replacement >= 0, "rebalance does not try the new adaptive plan")
         assertTrue(rollback > replacement, "rebalance does not restore the previous working plan after a failure")
         assertTrue("ensureBridge()" in body.substring(rollback), "a restored core on a new port would leave tun2socks on the old one")
     }
 
     @Test
-    fun cancelledBondRecoveryIsCooperative() {
-        val body = member("refreshMobileBond")
-
-        assertTrue("bond.recover(OLCRTC_READY_TIMEOUT_MS.toInt()) { !current() }" in body)
+    fun roomReadinessIsObservedWhileTheTunnelStarts() {
+        val body = member("startMobileBond")
+        val observer = body.indexOf("bond.readyRooms.collect")
+        assertTrue(observer >= 0 && observer < body.indexOf("startCore("))
+        assertTrue("requestedGeneration == generation && bond === olcRtcBond" in body.substring(observer))
+        assertTrue("bondRoomsJob?.cancelAndJoin()" in member("stopMobileLocked"))
     }
 
     @Test
@@ -229,7 +227,7 @@ class OlcboxVpnServiceNativeRunTest {
     @Test
     fun packetMuxModeUsesMobileBondMuxWithUnifiedWatchdogAndNoCoreRestart() {
         val coreBody = member("startCore")
-        val refreshBody = member("refreshMobileBond")
+        val watchdogBody = member("startWatchdog")
         val stopCoresBody = member("stopCoreProcesses")
         val transportBody = member("isActiveTransportRunning")
 
@@ -237,7 +235,7 @@ class OlcboxVpnServiceNativeRunTest {
         assertTrue("startMobileBondMux(" in coreBody, "startCore does not invoke startMobileBondMux")
         assertTrue("isBondCarrierRunning()" in coreBody, "startCore alive lambda does not use isBondCarrierRunning()")
         assertTrue("isBondCarrierRunning()" in transportBody, "isActiveTransportRunning does not use isBondCarrierRunning()")
-        assertTrue("if (bondPacketMuxActive && singBoxCore.isRunning() && isBondCarrierRunning()) return@withLock" in refreshBody)
+        assertTrue("if (bond != null && location != null && !bondPacketMuxActive)" in watchdogBody)
         assertTrue("stopMobileBondMux()" in stopCoresBody, "stopCoreProcesses does not stop bondMux")
         val muxBody = member("startMobileBondMux")
         val stopPos = muxBody.indexOf("stopMobileBondMux()")

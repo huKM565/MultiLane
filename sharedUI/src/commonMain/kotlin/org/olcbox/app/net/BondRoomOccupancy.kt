@@ -52,12 +52,13 @@ suspend fun selectBondPlanByOccupancy(
     probe: BondRoomOccupancyProbe,
     log: (String) -> Unit = {},
     random: Random = Random.Default,
+    probeFullPool: Boolean = true,
 ): BondPathPlan {
     val total = plan.paths.size
     if (total == 0) return plan
     val want = activeCount.coerceIn(1, total)
     val jitsiCount = plan.paths.count { it.provider == LocationConfig.PROVIDER_JITSI }
-    val shouldProbe = jitsiCount >= 2 && (want < total || total > 4)
+    val shouldProbe = jitsiCount >= 2 && (want < total || (probeFullPool && total > 4))
     if (!shouldProbe) {
         if (want == total) return plan
         return selectActiveBondPlan(plan, want, emptyMap(), random)

@@ -64,9 +64,6 @@ func Start(ctx context.Context, p Params) (*Session, error) {
 		return nil, errors.New("olcrtc bond: line is not bonded")
 	}
 	rooms := p.Line.BondRooms
-	if len(rooms) < 1 || len(rooms) > 16 {
-		return nil, fmt.Errorf("olcrtc bond: expected 1..16 rooms, got %d", len(rooms))
-	}
 	readyTimeout := p.ReadyTimeout
 	if readyTimeout <= 0 {
 		readyTimeout = 60 * time.Second
@@ -471,13 +468,10 @@ func stopRoomSessions(sessions []*olcrtc.Session, timeout time.Duration) {
 func allocateDistinctPorts(n int) ([]int, error) {
 	used := map[int]bool{}
 	ports := make([]int, 0, n)
-	for len(ports) < n {
-		p, err := olcrtc.FreePort()
+	for range n {
+		p, err := allocateUnusedPort(used)
 		if err != nil {
 			return nil, err
-		}
-		if used[p] {
-			continue
 		}
 		used[p] = true
 		ports = append(ports, p)
@@ -490,7 +484,11 @@ func allocateDistinctPortExcluding(existing []int) (int, error) {
 	for _, p := range existing {
 		used[p] = true
 	}
-	for i := 0; i < 64; i++ {
+	return allocateUnusedPort(used)
+}
+
+func allocateUnusedPort(used map[int]bool) (int, error) {
+	for range 64 {
 		p, err := olcrtc.FreePort()
 		if err != nil {
 			return 0, err

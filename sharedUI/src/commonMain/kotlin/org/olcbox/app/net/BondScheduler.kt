@@ -95,18 +95,31 @@ suspend fun planFullPoolAdaptiveBondCore(
     allPorts: List<Int>,
     probe: BondRoomProbe,
 ): BondCorePlan {
+    requireFullPool(activeRooms, allPorts)
+    val targets = activeRooms.map { BondRoomTarget(it, allPorts[it]) }
+    val samples = measureBondRooms(targets, probe)
+    return planFullPoolBondCore(activeRooms, allPorts, activeRooms.zip(samples).toMap())
+}
+
+private fun requireFullPool(activeRooms: List<Int>, allPorts: List<Int>) {
     require(activeRooms.isNotEmpty()) { "an adaptive bond requires an active room" }
     require(activeRooms.distinct().size == activeRooms.size) { "duplicate active room indexes" }
     require(activeRooms == activeRooms.sorted()) { "active room indexes must be sorted" }
     require(activeRooms.all { it in allPorts.indices }) { "active room index is outside the port list" }
     require(allPorts.distinct().size == allPorts.size) { "bond ports must be distinct" }
-    val targets = activeRooms.map { BondRoomTarget(it, allPorts[it]) }
-    val measured = measureBondRooms(targets, probe)
+}
+
+internal fun planFullPoolBondCore(
+    activeRooms: List<Int>,
+    allPorts: List<Int>,
+    samples: Map<Int, BondRoomSample?> = emptyMap(),
+): BondCorePlan {
+    requireFullPool(activeRooms, allPorts)
+    val measured = activeRooms.map { samples[it] }
     val measuredCosts = bondScheduling(measured).costs
-    val sampleByIndex = activeRooms.zip(measured).toMap()
     val costByIndex = activeRooms.zip(measuredCosts).toMap()
     val fullIndexes = allPorts.indices.toList()
-    val fullSamples = fullIndexes.map { sampleByIndex[it] }
+    val fullSamples = fullIndexes.map { index -> samples[index].takeIf { index in costByIndex } }
     val fullCosts = fullIndexes.map { costByIndex[it] ?: 1.0 }
     val scheduling = BondScheduling(
         expected = allPorts.size,

@@ -74,6 +74,30 @@ class BondRoomOccupancyTest {
     }
 
     @Test
+    fun fullPoolCanStartWithoutWaitingForJitsiOccupancy() = runBlocking {
+        val plan = plan8()
+        val selected = selectBondPlanByOccupancy(
+            plan,
+            activeCount = 8,
+            probe = BondRoomOccupancyProbe { error("the full pool does not need a probe") },
+            probeFullPool = false,
+        )
+        assertEquals(plan, selected)
+    }
+
+    @Test
+    fun limitedPoolStillUsesOccupancyWhenFullPoolProbesAreDisabled() = runBlocking {
+        val plan = plan8()
+        val selected = selectBondPlanByOccupancy(
+            plan,
+            activeCount = 1,
+            probe = BondRoomOccupancyProbe { room -> if (room == plan.paths[5]) 1 else 0 },
+            probeFullPool = false,
+        )
+        assertEquals(BondPathPlan(listOf(plan.paths[5]), listOf(21086)), selected)
+    }
+
+    @Test
     fun parsesJitsiUrlAndJsConfigFields() {
         assertEquals(
             "meet.mamba.group" to "myroom",

@@ -127,11 +127,11 @@ class LinuxBondSupervisorTest {
     }
 
     @Test
-    fun singleProcessPoolStartsPoolBinaryWithoutBashScript() {
+    fun singleProcessPoolPassesAllOneThousandConfigsWithoutBashScript() {
         val root = Files.createTempDirectory("ilyukhaline-supervisor-pool")
         val commands = mutableListOf<List<String>>()
         try {
-            val configs = configs(root)
+            val configs = configs(root, count = 1000)
             val runtime = root.resolve("runtime")
             val binary = root.resolve("olcrtc")
             val supervisor = LinuxBondSupervisor(
@@ -190,7 +190,7 @@ class LinuxBondSupervisorTest {
         }
     }
 
-    private fun configs(root: Path): List<Path> = (1..4).map { index ->
+    private fun configs(root: Path, count: Int = 4): List<Path> = (1..count).map { index ->
         root.resolve("room-$index.yaml").also { Files.writeString(it, "") }
     }
 

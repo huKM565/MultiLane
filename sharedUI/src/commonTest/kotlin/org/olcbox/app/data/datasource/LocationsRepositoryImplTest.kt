@@ -2378,7 +2378,8 @@ class LocationsRepositoryImplTest {
         val repo = LocationsRepositoryImpl(source, HttpClient(MockEngine { respond(body) }))
         assertTrue(repo.importText(url))
         val before = source.stored!!.locations.single().location.bondedPaths()
-        body = body.lines().filterIndexed { index, _ -> index != 11 }.joinToString("\n")
+        val lines = body.lines()
+        body = (lines.dropLast(1) + lines[1] + lines.last()).joinToString("\n")
 
         val report = repo.refreshSubscription(url)
 
@@ -2432,7 +2433,7 @@ class LocationsRepositoryImplTest {
         val key = "a".repeat(64)
         val vless = "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none#VLESS"
         val inputs = listOf(
-            "olcrtc://jitsi?datachannel@mamba-1#$key${'$'}Mamba\n##rooms: mamba-2, mamba-3\n##bond-vless: $vless",
+            "olcrtc://jitsi?datachannel@mamba-1#$key${'$'}Mamba\n##bond-room: invalid\n##bond-vless: $vless",
             "olcrtc://jitsi?datachannel@mamba-1#$key${'$'}Mamba\n##rooms: mamba-2, mamba-3, mamba-4\n##bond-vless: invalid",
         )
 
@@ -2448,10 +2449,30 @@ class LocationsRepositoryImplTest {
     }
 
     @Test
-    fun refreshReplacesTheBondWithWhatTheServerAdvertisesNow() = runTest {
+    fun importsOneAndOneThousandRoomBonds() = runTest {
+        val key = "a".repeat(64)
+        val vless = "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none"
+        val input = """
+            olcrtc://jitsi?datachannel@single-1#$key${'$'}Single
+            ##bond-vless: $vless
+            olcrtc://jitsi?datachannel@large-1#$key${'$'}Large
+            ##rooms: ${(2..1000).joinToString { "large-$it" }}
+            ##bond-vless: $vless
+        """.trimIndent()
+        val repo = LocationsRepositoryImpl(FakeLocationsDataSource())
+
+        assertTrue(repo.importText(input))
+        val locations = repo.getAllLocations().map { it.location }
+        assertEquals(listOf("single-1"), locations[0].bondedRooms())
+        assertEquals((1..1000).map { "large-$it" }, locations[1].bondedRooms())
+        assertEquals(listOf(1, 1000), locations.map { it.effectiveBondActiveRooms() })
+    }
+
+    @Test
+    fun refreshCanExpandAFourRoomBondToFiveRooms() = runTest {
         val key = "a".repeat(64)
         fun body(uuid: String, rooms: String) = """
-            olcrtc://jitsi?datachannel@mamba-1#$key${'$'}Mamba x4
+            olcrtc://jitsi?datachannel@mamba-1#$key${'$'}Mamba
             ##rooms: $rooms
             ##bond-vless: vless://$uuid@127.0.0.1:10000?security=none&encryption=none#VLESS
         """.trimIndent()
@@ -2460,11 +2481,12 @@ class LocationsRepositoryImplTest {
         val repo = LocationsRepositoryImpl(source, HttpClient(MockEngine { respond(body) }))
         assertTrue(repo.importText("https://example.test/sub"))
 
-        body = body("22222222-2222-2222-2222-222222222222", "mamba-5, mamba-6, mamba-7")
+        body = body("22222222-2222-2222-2222-222222222222", "mamba-5, mamba-6, mamba-7, mamba-8")
         repo.refreshSubscriptions()
 
         val location = repo.getActiveLocation()?.location
-        assertEquals(listOf("mamba-1", "mamba-5", "mamba-6", "mamba-7"), location?.bondedRooms())
+        assertEquals(listOf("mamba-1", "mamba-5", "mamba-6", "mamba-7", "mamba-8"), location?.bondedRooms())
+        assertEquals(5, location?.effectiveBondActiveRooms())
         assertTrue(location?.bondVlessLink?.contains("22222222-2222-2222-2222-222222222222") == true)
     }
 
@@ -2517,12 +2539,8 @@ class LocationsRepositoryImplTest {
                 append("##rooms: $group-v2, $group-v3, $group-v4\n##bond-vless: $vless\n")
                 append("olcrtc://salutejazz?datachannel@room1:pass1word#$key$$group — SaluteJazz 4x\n")
                 append("##group: $group\n")
-                val rooms = if (broken && group == "Финляндия") {
-                    "room2:pass2word, room3:pass3word"
-                } else {
-                    "room2:pass2word, room3:pass3word, room4:pass4word"
-                }
-                append("##rooms: $rooms\n##bond-vless: $vless\n")
+                val bond = if (broken && group == "Финляндия") "invalid" else vless
+                append("##rooms: room2:pass2word, room3:pass3word, room4:pass4word\n##bond-vless: $bond\n")
             }
         }
         var current = body(false)

@@ -2,11 +2,35 @@ package links
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 )
+
+func TestEntriesKeepsAllOneThousandBondRooms(t *testing.T) {
+	rooms := make([]string, 0, 999)
+	for i := 2; i <= 1000; i++ {
+		rooms = append(rooms, fmt.Sprintf("room-%d", i))
+	}
+	lines := []string{
+		"olcrtc://jitsi?datachannel@room-1#" + key + "$Large",
+		"##rooms: " + strings.Join(rooms, ", "),
+		"##bond-vless: vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none",
+	}
+	entries := Entries("", lines)
+	if len(entries) != 1 {
+		t.Fatalf("imported %d entries, want 1", len(entries))
+	}
+	if entries[0].Problem != "" || entries[0].Olcrtc == nil {
+		t.Fatalf("could not import large bond: %q", entries[0].Problem)
+	}
+	got := entries[0].Olcrtc.BondRooms
+	if len(got) != 1000 || got[999].Room != "room-1000" {
+		t.Fatalf("imported %d rooms, want all 1000", len(got))
+	}
+}
 
 func fixtureLines(t *testing.T, name string) []string {
 	t.Helper()

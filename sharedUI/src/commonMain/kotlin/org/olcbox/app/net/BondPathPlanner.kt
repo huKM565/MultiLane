@@ -12,12 +12,12 @@ fun planBondPaths(config: LocationConfig, allocatePort: () -> Int): BondPathPlan
     val normalized = config.normalized()
     require(normalized.bondVlessLink != null) { "a bonded location requires a VLESS link" }
     val paths = normalized.bondedPaths()
-    require(paths.size == 4 || paths.size == 8 || paths.size == 12 || paths.size == 16) { "a bonded location requires four, eight, twelve or sixteen paths" }
-    val ports = mutableListOf<Int>()
+    require(paths.isNotEmpty()) { "a bonded location requires a room" }
+    val ports = mutableSetOf<Int>()
     paths.forEach { _ ->
-        val port = allocatePort()
-        require(port !in ports) { "could not allocate distinct room ports" }
-        ports += port
+        require(generateSequence { allocatePort() }.take(64).any(ports::add)) {
+            "could not allocate distinct room ports"
+        }
     }
-    return BondPathPlan(paths, ports)
+    return BondPathPlan(paths, ports.toList())
 }

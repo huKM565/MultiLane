@@ -16,9 +16,7 @@ internal class LinuxBondSupervisor(
     private var process: Process? = null
 
     init {
-        require(configPaths.size == 4 || configPaths.size == 8 || configPaths.size == 12 || configPaths.size == 16) {
-            "a Linux bond requires four, eight, twelve or sixteen configs"
-        }
+        require(configPaths.isNotEmpty()) { "a Linux bond requires a room config" }
         require(configPaths.distinct().size == configPaths.size) { "bond configs must be distinct" }
     }
 

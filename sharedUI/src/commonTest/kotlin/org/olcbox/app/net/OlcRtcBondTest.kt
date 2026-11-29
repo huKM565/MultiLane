@@ -1,277 +1,207 @@
 package org.olcbox.app.net
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class OlcRtcBondTest {
     @Test
-    fun bondRequiresFourEightOrTwelveRuntimes() {
-        assertFailsWith<IllegalArgumentException> { OlcRtcBond(fakes(3)) }
-        assertFailsWith<IllegalArgumentException> { OlcRtcBond(fakes(5)) }
-        assertFailsWith<IllegalArgumentException> { OlcRtcBond(fakes(13)) }
-        assertFailsWith<IllegalArgumentException> { OlcRtcBond(fakes(17)) }
-        OlcRtcBond(fakes(4))
-        OlcRtcBond(fakes(8))
-        OlcRtcBond(fakes(12))
-        OlcRtcBond(fakes(16))
+    fun bondRejectsNoRuntimes() {
+        assertFailsWith<IllegalArgumentException> { OlcRtcBond(emptyList()) }
     }
 
     @Test
-    fun startLaunchesAllButWaitsOnlyForTheFirstReadyRuntime() {
-        val events = mutableListOf<String>()
-        val runtimes = fakes(4, events)
-        val bond = OlcRtcBond(runtimes)
+    fun bondStartsOneRuntime() = runTest {
+        val bond = OlcRtcBond(listOf(FakeRuntime()))
 
-        val active = bond.start(12000)
-
-        assertEquals(listOf(0), active)
-        assertEquals(listOf("start-1", "start-2", "start-3", "start-4", "ready-1-12000"), events)
-        assertTrue(bond.isRunning())
+        assertEquals(listOf(0), bond.start(backgroundScope, 35_000))
+        bond.stop(5_000)
     }
 
     @Test
-    fun twelveRuntimeStartLaunchesEverythingAndReturnsAtTheFirstReadyRoom() {
-        val events = mutableListOf<String>()
-        val runtimes = fakes(12, events)
+    fun aLaterRoomStartsTheBondWhileTheFirstIsStillJoining() = runTest {
+        val firstGate = CompletableDeferred<Unit>()
+        val runtimes = listOf(FakeRuntime(firstGate), FakeRuntime(), FakeRuntime())
         val bond = OlcRtcBond(runtimes)
+        val started = async { bond.start(backgroundScope, 35_000) }
 
-        val active = bond.start(12000)
+        runCurrent()
+        assertTrue(started.isCompleted)
+        assertTrue(started.await().all { it in listOf(1, 2) })
+        assertEquals(listOf(1, 2), bond.activeIndexes())
+        assertTrue(runtimes[0].running)
 
-        assertEquals(listOf(0), active)
-        assertEquals((1..12).map { "start-$it" } + "ready-1-12000", events)
+        firstGate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 1, 2), bond.activeIndexes())
+        bond.stop(5_000)
     }
 
     @Test
-    fun twelveRuntimeRecoveryRestoresEveryRoom() {
-        val runtimes = fakes(12)
-        val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
+    fun allTwelveRoomsBecomeReadyWithoutWaitingForTheWatchdog() = runTest {
+        val gates = List(12) { CompletableDeferred<Unit>() }
+        val bond = OlcRtcBond(gates.map(::FakeRuntime))
+        val started = async { bond.start(backgroundScope, 35_000) }
 
-        val active = bond.recover(12000)
+        runCurrent()
+        gates.last().complete(Unit)
+        runCurrent()
+        assertEquals(listOf(11), started.await())
 
-        assertEquals((0..11).toList(), active)
-        assertEquals(List(12) { true }, runtimes.map { it.running })
+        gates.dropLast(1).forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals((0..11).toList(), bond.readyRooms.value.sorted())
+        bond.stop(5_000)
     }
 
     @Test
-    fun twelveRuntimeBondStaysUpUntilTheLastRoomStops() {
-        val runtimes = fakes(12)
+    fun laterRoomsStartEvenWhenTheFirstSixteenAreAllWaiting() = runTest {
+        val pending = List(16) { FakeRuntime(CompletableDeferred()) }
+        val bond = OlcRtcBond(pending + FakeRuntime())
+        val started = async { bond.start(backgroundScope, 35_000) }
+
+        runCurrent()
+        assertTrue(started.isCompleted)
+        assertEquals(listOf(16), started.await())
+        bond.stop(5_000)
+    }
+
+    @Test
+    fun aFailedRoomRetriesWhileOtherRoomsAreStillJoining() = runTest {
+        val firstGate = CompletableDeferred<Unit>()
+        val recovering = FakeRuntime().apply { failReady = true }
+        val runtimes = listOf(FakeRuntime(firstGate), recovering, FakeRuntime())
         val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        bond.recover(12000)
 
-        runtimes.drop(1).forEach { it.running = false }
-        assertEquals(listOf(0), bond.activeIndexes())
-        assertTrue(bond.isRunning())
-        assertFalse(bond.needsFullRecovery())
+        assertEquals(listOf(2), bond.start(backgroundScope, 35_000))
+        recovering.failReady = false
+        advanceTimeBy(4_000)
+        runCurrent()
 
+        assertEquals(listOf(1, 2), bond.activeIndexes())
+        assertEquals(2, recovering.startCalls)
+        bond.stop(5_000)
+    }
+
+    @Test
+    fun aRoomThatStopsRejoinsWithoutRestartingTheRemainingRoom() = runTest {
+        val runtimes = List(2) { FakeRuntime() }
+        val bond = OlcRtcBond(runtimes)
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
         runtimes[0].running = false
-        assertFalse(bond.isRunning())
-        assertTrue(bond.needsFullRecovery())
+        assertEquals(listOf(1), bond.activeIndexes())
+
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf(0, 1), bond.activeIndexes())
+        assertEquals(listOf(2, 1), runtimes.map { it.startCalls })
+        bond.stop(5_000)
     }
 
     @Test
-    fun failedRoomBeforeFirstSuccessIsStoppedAndExcluded() {
-        val runtimes = fakes(4)
-        runtimes[0].failReady = true
+    fun noReadyRoomsStopTheWholePool() = runTest {
+        val runtimes = List(4) { FakeRuntime().apply { failReady = true } }
         val bond = OlcRtcBond(runtimes)
 
-        val active = bond.start(12000)
+        assertFailsWith<IllegalStateException> { bond.start(backgroundScope, 35_000) }
 
-        assertEquals(listOf(1), active)
-        assertEquals(listOf(false, true, true, true), runtimes.map { it.running })
-        assertEquals(1, runtimes[0].stopCalls)
-        assertTrue(bond.isRunning())
-        assertEquals(listOf(1, 2, 3), bond.recover(12000))
-    }
-
-    @Test
-    fun twoFailedRoomsLeaveTwoRunning() {
-        val runtimes = fakes(4)
-        runtimes[0].failReady = true
-        runtimes[1].failReady = true
-        val bond = OlcRtcBond(runtimes)
-
-        val active = bond.start(12000)
-
-        assertEquals(listOf(2), active)
-        assertTrue(bond.isRunning())
-        assertEquals(listOf(2, 3), bond.recover(12000))
-    }
-
-    @Test
-    fun firstReadyRoomStartsTheTunnelWithoutWaitingForTheRest() {
-        val events = mutableListOf<String>()
-        val runtimes = fakes(4, events)
-        runtimes[1].failReady = true
-        runtimes[2].failReady = true
-        runtimes[3].failReady = true
-        val bond = OlcRtcBond(runtimes)
-
-        val active = bond.start(12000)
-
-        assertEquals(listOf(0), active)
-        assertEquals(
-            listOf("start-1", "start-2", "start-3", "start-4", "ready-1-12000"),
-            events,
-        )
-        assertTrue(bond.isRunning())
-        assertFalse(bond.needsFullRecovery())
-    }
-
-    @Test
-    fun noReadyRoomsStopTheWholePool() {
-        val runtimes = fakes(4)
-        runtimes.forEach { it.failReady = true }
-        val bond = OlcRtcBond(runtimes)
-
-        val error = assertFailsWith<IllegalStateException> { bond.start(12000) }
-
-        assertEquals("ready-4", error.message)
         assertTrue(runtimes.none { it.running })
         assertFalse(bond.isRunning())
     }
 
     @Test
-    fun recoverReturnsAnExcludedRoomToThePool() {
-        val runtimes = fakes(4)
-        runtimes[2].failReady = true
+    fun stopCancelsPendingJoinsAndRetries() = runTest {
+        val waiting = FakeRuntime(CompletableDeferred())
+        val failed = FakeRuntime().apply { failReady = true }
+        val runtimes = listOf(waiting, failed, FakeRuntime())
         val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        runtimes[2].failReady = false
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
 
-        val active = bond.recover(12000)
+        bond.stop(5_000)
+        advanceTimeBy(10_000)
+        runCurrent()
 
-        assertEquals(listOf(0, 1, 2, 3), active)
-        assertEquals(listOf(true, true, true, true), runtimes.map { it.running })
+        assertEquals(emptyList(), bond.activeIndexes())
+        assertTrue(runtimes.none { it.running })
+        assertEquals(listOf(1, 1, 1), runtimes.map { it.startCalls })
     }
 
     @Test
-    fun cancelledRecoveryStopsTheCurrentRoomAndStartsNoLaterRooms() {
-        val runtimes = fakes(4)
+    fun stopAttemptsEveryRuntimeWhenOneFails() = runTest {
+        val runtimes = List(4) { FakeRuntime() }
         val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        bond.recover(12000)
-        runtimes.take(3).forEach { it.running = false }
-        var cancelled = false
-        runtimes[0].onReady = { cancelled = true }
-
-        val active = bond.recover(12000) { cancelled }
-
-        assertEquals(listOf(3), active)
-        assertFalse(runtimes[0].running)
-        assertEquals(2, runtimes[0].startCalls)
-        assertEquals(listOf(1, 1), runtimes.drop(1).take(2).map { it.startCalls })
-    }
-
-    @Test
-    fun oneStoppedRuntimeIsExcludedWithoutKillingThePool() {
-        val runtimes = fakes(4)
-        val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        bond.recover(12000)
-
-        runtimes[3].running = false
-
-        assertEquals(listOf(0, 1, 2), bond.activeIndexes())
-        assertTrue(bond.isRunning())
-        assertFalse(bond.needsFullRecovery())
-    }
-
-    @Test
-    fun stopAttemptsEveryRuntimeWhenOneFails() {
-        val runtimes = fakes(4)
-        runtimes.forEach { it.running = true }
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
         runtimes[1].failStop = true
-        val bond = OlcRtcBond(runtimes)
 
-        val error = assertFailsWith<IllegalStateException> { bond.stop(5000) }
+        assertFailsWith<IllegalStateException> { bond.stop(5_000) }
 
-        assertEquals("stop-2", error.message)
-        assertEquals(listOf(5000, 5000, 5000, 5000), runtimes.map { it.stopTimeouts })
+        assertEquals(List(4) { 5_000 }, runtimes.map { it.stopTimeout })
         assertTrue(runtimes.none { it.running })
     }
 
     @Test
     fun dnsUpdateAttemptsEveryRuntimeWhenOneFails() {
-        val runtimes = fakes(4)
+        val runtimes = List(4) { FakeRuntime() }
         runtimes[1].failDns = true
         val bond = OlcRtcBond(runtimes)
 
-        val error = assertFailsWith<IllegalStateException> { bond.setDNS("1.1.1.1:53") }
+        assertFailsWith<IllegalStateException> { bond.setDNS("1.1.1.1:53") }
 
-        assertEquals("dns-2", error.message)
         assertEquals(List(4) { "1.1.1.1:53" }, runtimes.map { it.dns })
     }
 
     @Test
-    fun occupancyReplayRequestsOnlyActiveRooms() {
-        val runtimes = fakes(4)
+    fun occupancyReplayRequestsOnlyActiveRooms() = runTest {
+        val runtimes = List(4) { FakeRuntime() }
         val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        bond.recover(12000)
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
         runtimes[3].running = false
 
         bond.requestOccupancy()
 
         assertEquals(listOf(1, 1, 1, 0), runtimes.map { it.occupancyRequests })
+        bond.stop(5_000)
     }
-
-    @Test
-    fun onlyTheLastStoppedRuntimeMakesTheWholeBondNotRunning() {
-        val runtimes = fakes(4)
-        runtimes.forEach { it.running = true }
-        val bond = OlcRtcBond(runtimes)
-        bond.start(12000)
-        bond.recover(12000)
-
-        runtimes[2].running = false
-        runtimes[3].running = false
-        assertTrue(bond.isRunning())
-
-        runtimes[0].running = false
-        runtimes[1].running = false
-        assertFalse(bond.isRunning())
-    }
-
-    private fun fakes(count: Int, events: MutableList<String> = mutableListOf()) =
-        List(count) { FakeRuntime(it + 1, events) }
 
     private class FakeRuntime(
-        private val id: Int,
-        private val events: MutableList<String>,
+        private val readyGate: CompletableDeferred<Unit>? = null,
     ) : OlcRtcBondRuntime {
         var running = false
         var failReady = false
         var failStop = false
         var failDns = false
-        var stopCalls = 0
         var startCalls = 0
-        var stopTimeouts = 0
+        var stopTimeout = 0
         var occupancyRequests = 0
         var dns = ""
-        var onReady: (() -> Unit)? = null
 
         override fun start() {
-            events += "start-$id"
             startCalls++
             running = true
         }
 
-        override fun waitReady(timeoutMillis: Int) {
-            events += "ready-$id-$timeoutMillis"
-            onReady?.invoke()
-            if (failReady) throw IllegalStateException("ready-$id")
+        override suspend fun waitReady(timeoutMillis: Int) {
+            readyGate?.await()
+            check(!failReady) { "room failed" }
         }
 
-        override fun stop(timeoutMillis: Int) {
-            stopCalls++
-            stopTimeouts = timeoutMillis
+        override suspend fun stop(timeoutMillis: Int) {
+            stopTimeout = timeoutMillis
             running = false
-            if (failStop) throw IllegalStateException("stop-$id")
+            check(!failStop) { "room stop failed" }
         }
 
         override fun isRunning(): Boolean = running
@@ -282,7 +212,7 @@ class OlcRtcBondTest {
 
         override fun setDNS(servers: String) {
             dns = servers
-            if (failDns) throw IllegalStateException("dns-$id")
+            check(!failDns) { "room DNS update failed" }
         }
     }
 }

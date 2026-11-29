@@ -60,3 +60,33 @@ func TestBuildBondConfigLoadsInRealXrayCore(t *testing.T) {
 	}
 	_ = inst.Close()
 }
+
+func TestBuildBondConfigKeepsAllOneThousandRoomPorts(t *testing.T) {
+	line, err := links.ParseVless("vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := make([]int, 1000)
+	for i := range ports {
+		ports[i] = 21081 + i
+	}
+	raw, err := BuildBondConfig(BondParams{
+		Line: *line, RoomPorts: ports, RoomUser: "ru", RoomPass: "rp",
+		SocksHost: "127.0.0.1", SocksPort: 22080, SocksUser: "su", SocksPass: "sp",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := serial.LoadJSONConfig(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"tag":"vless-room-1000"`)) {
+		t.Fatal("config does not contain room 1000")
+	}
+	inst, err := core.New(pb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = inst.Close()
+}

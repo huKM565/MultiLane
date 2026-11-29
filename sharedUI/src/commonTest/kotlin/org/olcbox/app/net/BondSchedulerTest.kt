@@ -155,6 +155,16 @@ class BondSchedulerTest {
     }
 
     @Test
+    fun initialFullPoolPlanUsesAReadyFallbackBeforeAnyMeasurement() {
+        val ports = listOf(21081, 21082, 21083, 21084)
+        val plan = planFullPoolBondCore(listOf(2), ports)
+
+        assertEquals(ports, plan.roomPorts)
+        assertEquals(BondScheduling(4, listOf(1.0, 1.0, 1.0, 1.0), fallbackIndex = 2), plan.scheduling)
+        assertEquals(listOf(null, null, null, null), plan.samples)
+    }
+
+    @Test
     fun measurementLogsContainOnlyPublicIndexesAndNumericMetrics() {
         val plan = BondCorePlan(
             roomIndexes = listOf(0, 2),

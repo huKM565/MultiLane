@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -81,11 +82,14 @@ import org.olcbox.app.net.AndroidXrayController
 import org.olcbox.app.net.DirectDns
 import org.olcbox.app.net.LinkParser
 import org.olcbox.app.net.BondCorePlan
+import org.olcbox.app.net.BondRoomSample
+import org.olcbox.app.net.BondRoomTarget
 import org.olcbox.app.net.HttpBondRoomProbe
 import org.olcbox.app.net.bondPlanLogLines
 import org.olcbox.app.net.LocationKind
 import org.olcbox.app.net.OlcRtcBond
-import org.olcbox.app.net.planFullPoolAdaptiveBondCore
+import org.olcbox.app.net.measureBondRooms
+import org.olcbox.app.net.planFullPoolBondCore
 import org.olcbox.app.net.createJitsiOccupancyProbe
 import org.olcbox.app.net.planBondPaths
 import org.olcbox.app.net.selectBondPlanByOccupancy
@@ -155,6 +159,7 @@ class OlcboxVpnService : VpnService() {
     private val job = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.Default + job)
     private val tunnelMutex = Mutex()
+    private val mobileStopMutex = Mutex()
     // The app's repository, not one of the service's own: one lock, so one
     // writer of the stored bundle at a time (see AndroidLocations).
     private val repository: LocationsRepository by lazy { AndroidLocations.repository(applicationContext) }
@@ -257,10 +262,9 @@ class OlcboxVpnService : VpnService() {
     // no-argument Runtime() allocates an empty struct that cannot start.
     private val olcrtc: OlcrtcRuntime by lazy { Mobile.new_() }
     private var olcRtcBond: OlcRtcBond? = null
+    private var bondRoomsJob: Job? = null
     private var bondRoomPorts: List<Int> = emptyList()
-    private var bondBalancedRooms: List<Int> = emptyList()
     private var bondBalancedPlan: BondCorePlan? = null
-    private var bondMeasuredRooms: Set<Int> = emptySet()
     private var bondLocation: LocationConfig? = null
     private var bondMuxRuntime: BondMuxRuntime? = null
     private var bondPacketMuxActive = false
@@ -1550,6 +1554,7 @@ class OlcboxVpnService : VpnService() {
                 config.effectiveBondActiveRooms(),
                 createJitsiOccupancyProbe(),
                 { msg -> android.util.Log.i(TAG, msg) },
+                probeFullPool = false,
             )
             resetRtcHealthState()
             ports.forEach { port ->
@@ -1589,7 +1594,6 @@ class OlcboxVpnService : VpnService() {
             }
             bondRoomPorts = ports
             bondLocation = config
-            OlcboxVpnState.setBondRooms(paths.indices.toList())
             lastMobileProvider = if (paths.any { it.provider == LocationConfig.PROVIDER_JITSI }) {
                 LocationConfig.PROVIDER_JITSI
             } else {
@@ -1614,9 +1618,7 @@ class OlcboxVpnService : VpnService() {
                 runtime.setSocksCredentials(socksUsername, socksPassword)
             }
             addLog("Starting olcRTC bond x${paths.size}")
-            val activeRooms = withContext(Dispatchers.IO) {
-                bond.start(OLCRTC_READY_TIMEOUT_MS.toInt())
-            }
+            val activeRooms = bond.start(scope, OLCRTC_READY_TIMEOUT_MS.toInt(), MOBILE_STOP_TIMEOUT_MS.toInt())
             if (requestedGeneration != generation || bond !== olcRtcBond) {
                 addLog("olcRTC bond start superseded")
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -1624,24 +1626,24 @@ class OlcboxVpnService : VpnService() {
                 }
                 return false
             }
-            bondBalancedRooms = activeRooms
             OlcboxVpnState.setBondRooms(activeRooms)
             bond.requestOccupancy()
+            bondRoomsJob = scope.launch {
+                bond.readyRooms.collect {
+                    if (requestedGeneration == generation && bond === olcRtcBond) {
+                        OlcboxVpnState.setBondRooms(bond.activeIndexes())
+                        bond.requestOccupancy()
+                    }
+                }
+            }
             coroutineContext.ensureActive()
-            val activePlan = planFullPoolAdaptiveBondCore(
-                activeRooms,
-                ports,
-                HttpBondRoomProbe(socksUsername, socksPassword),
-            )
-            bondPlanLogLines(activePlan).forEach(::addLog)
-            coroutineContext.ensureActive()
+            val activePlan = planFullPoolBondCore(activeRooms, ports)
             if (!startCore(config, setErrorOnFailure, routing, upstream, bondCorePlan = activePlan)) {
                 stopMobileAndWait()
                 return false
             }
             bondBalancedPlan = activePlan
-            bondMeasuredRooms = activeRooms.toSet()
-            addLog("olcRTC bond x${activeRooms.size}/${paths.size} ready")
+            addLog("olcRTC bond x${bond.activeIndexes().size}/${paths.size} ready")
             markRtcConnected()
             if (keepProcessBound) {
                 addLog("Keeping olcRTC bond bound to ${getNetName(upstream)}")
@@ -2112,56 +2114,51 @@ class OlcboxVpnService : VpnService() {
     private fun reconnectingText(): String =
         if (connectionMode == AndroidConnectionMode.Tun && vpnInterface != null) HOLDING_TEXT else "Reconnecting..."
 
-    private suspend fun refreshMobileBond() {
-        val requestGeneration = generation
-        val bond = olcRtcBond ?: return
-        val location = bondLocation ?: return
+    private suspend fun measureMobileBond(
+        bond: OlcRtcBond,
+        location: LocationConfig,
+        ports: List<Int>,
+        requestGeneration: Long,
+    ) {
         fun current(): Boolean =
             requestGeneration == generation &&
                 bond === olcRtcBond &&
                 OlcboxVpnState.status.value is VpnStatus.Connected
-        if (!current()) return
-
-        var activeRooms = bond.activeIndexes()
-        OlcboxVpnState.setBondRooms(activeRooms)
-        bond.requestOccupancy()
-        if (activeRooms.isEmpty()) return
-
-        activeRooms = withContext(Dispatchers.IO) {
-            bond.recover(OLCRTC_READY_TIMEOUT_MS.toInt()) { !current() }
-        }
-        if (!current()) return
-        OlcboxVpnState.setBondRooms(activeRooms)
-        bond.requestOccupancy()
-        if (activeRooms.isEmpty()) return
-
-        tunnelMutex.withLock {
-            if (!current()) return@withLock
-            bondBalancedRooms = activeRooms
-            if (bondPacketMuxActive && singBoxCore.isRunning() && isBondCarrierRunning()) return@withLock
-            val fullPoolRunning = bondBalancedPlan?.roomPorts == bondRoomPorts &&
-                activeRooms.all { it in bondMeasuredRooms } &&
-                singBoxCore.isRunning() &&
-                isBondCarrierRunning()
-            if (fullPoolRunning) return@withLock
-            rebalanceMobileBond(location, activeRooms)
+        val samples = mutableMapOf<Int, BondRoomSample?>()
+        val probe = HttpBondRoomProbe(socksUsername, socksPassword)
+        bond.readyRooms.collect {
+            delay(BOND_MEASUREMENT_SETTLE_MS)
+            if (!current()) return@collect
+            val activeRooms = bond.activeIndexes()
+            samples.keys.retainAll(activeRooms.toSet())
+            if (activeRooms.isEmpty()) return@collect
+            val targets = activeRooms.filterNot(samples::containsKey).map { BondRoomTarget(it, ports[it]) }
+            val measured = measureBondRooms(targets, probe)
+            targets.zip(measured).forEach { (target, sample) -> samples[target.index] = sample }
+            tunnelMutex.withLock {
+                if (!current() || activeRooms != bond.activeIndexes() || !isBondCarrierRunning()) return@withLock
+                val previousPlan = bondBalancedPlan ?: return@withLock
+                val plan = planFullPoolBondCore(activeRooms, ports, samples)
+                val fallback = previousPlan.scheduling.fallbackIndex.takeIf { it in activeRooms }
+                    ?: plan.scheduling.fallbackIndex
+                val activePlan = plan.copy(scheduling = plan.scheduling.copy(fallbackIndex = fallback))
+                if (activePlan.scheduling == previousPlan.scheduling) return@withLock
+                rebalanceMobileBond(location, activeRooms, activePlan, previousPlan)
+            }
         }
     }
 
-    private suspend fun rebalanceMobileBond(location: LocationConfig, activeRooms: List<Int>): Boolean {
+    private suspend fun rebalanceMobileBond(
+        location: LocationConfig,
+        activeRooms: List<Int>,
+        activePlan: BondCorePlan,
+        previousPlan: BondCorePlan,
+    ): Boolean {
         val upstream = findActiveUpstreamNetwork() ?: return false
-        val previousPlan = bondBalancedPlan ?: return false
-        val activePlan = planFullPoolAdaptiveBondCore(
-            activeRooms,
-            bondRoomPorts,
-            HttpBondRoomProbe(socksUsername, socksPassword),
-        )
         bondPlanLogLines(activePlan).forEach(::addLog)
         addLog("olcRTC bond rooms changed; rebalancing Xray on ${activeRooms.map { it + 1 }}")
         if (startCore(location, false, routingFor(upstream), upstream, bondCorePlan = activePlan)) {
-            bondBalancedRooms = activeRooms
             bondBalancedPlan = activePlan
-            bondMeasuredRooms = activeRooms.toSet()
             return true
         }
 
@@ -2181,59 +2178,68 @@ class OlcboxVpnService : VpnService() {
         watchdogStalledSamples = 0
         val mode = connectionMode
         watchdogJob = scope.launch {
+            val bond = olcRtcBond
+            val location = bondLocation
+            val requestGeneration = generation
+            val ports = bondRoomPorts
+            if (bond != null && location != null && !bondPacketMuxActive) {
+                launch { measureMobileBond(bond, location, ports, requestGeneration) }
+            }
             while (isActive && OlcboxVpnState.status.value is VpnStatus.Connected) {
                 delay(WATCHDOG_INTERVAL_MS)
-                refreshMobileBond()
-                when {
-                    !isActiveTransportRunning() -> {
-                        val what = activeTransportLabel()
-                        addLog("Watchdog: $what stopped")
-                        requestTransportRecovery("$what stopped", fullRestart = false)
+                tunnelMutex.withLock {
+                    if (OlcboxVpnState.status.value !is VpnStatus.Connected) return@launch
+                    when {
+                        !isActiveTransportRunning() -> {
+                            val what = activeTransportLabel()
+                            addLog("Watchdog: $what stopped")
+                            requestTransportRecovery("$what stopped", fullRestart = false)
+                            return@launch
+                        }
+
+                        mode == AndroidConnectionMode.Tun && tun2socksThread?.isAlive != true -> {
+                            addLog("Watchdog: tun2socks stopped")
+                            requestTransportRecovery("tun2socks stopped", fullRestart = true)
+                            return@launch
+                        }
+
+                        mode == AndroidConnectionMode.Proxy && !isLocalSocksPortOpen(socksListenPort) -> {
+                            addLog("Watchdog: SOCKS port is not accepting connections")
+                            requestTransportRecovery("SOCKS port unavailable", fullRestart = true)
+                            return@launch
+                        }
+                    }
+
+                    val upstream = findActiveUpstreamNetwork()
+                    if (upstream == null) {
+                        addLog("Watchdog: no upstream network")
+                        requestTransportRecovery("No upstream network", fullRestart = false)
                         return@launch
                     }
 
-                    mode == AndroidConnectionMode.Tun && tun2socksThread?.isAlive != true -> {
-                        addLog("Watchdog: tun2socks stopped")
-                        requestTransportRecovery("tun2socks stopped", fullRestart = true)
+                    if (currentNetwork != upstream) {
+                        val previousTransport = currentNetworkTransport
+                        val nextTransport = upstream.transportOrNull()
+                        updateUnderlyingNetwork(upstream)
+                        if (isBenignWifiRefresh(previousTransport, nextTransport)) {
+                            addLog("Watchdog: refreshed Wi-Fi upstream")
+                            return@withLock
+                        }
+                        addLog("Watchdog: upstream changed to ${getNetName(upstream)}")
+                        requestTransportRecovery("Upstream network changed", fullRestart = false)
                         return@launch
                     }
 
-                    mode == AndroidConnectionMode.Proxy && !isLocalSocksPortOpen(socksListenPort) -> {
-                        addLog("Watchdog: SOCKS port is not accepting connections")
-                        requestTransportRecovery("SOCKS port unavailable", fullRestart = true)
+                    if (mode == AndroidConnectionMode.Tun && isTunTrafficStalled()) {
+                        addLog("Watchdog: TUN traffic has no upstream response")
+                        // A core whose SOCKS port opened is reported as connected, and
+                        // the port opens before the core has touched the server — so
+                        // "connected but nothing loads" and "the exit is unreachable"
+                        // look identical from here. The core knows which it is.
+                        addLog(activeCoreDiagnostics())
+                        requestTransportRecovery("TUN traffic stalled", fullRestart = false)
                         return@launch
                     }
-                }
-
-                val upstream = findActiveUpstreamNetwork()
-                if (upstream == null) {
-                    addLog("Watchdog: no upstream network")
-                    requestTransportRecovery("No upstream network", fullRestart = false)
-                    return@launch
-                }
-
-                if (currentNetwork != upstream) {
-                    val previousTransport = currentNetworkTransport
-                    val nextTransport = upstream.transportOrNull()
-                    updateUnderlyingNetwork(upstream)
-                    if (isBenignWifiRefresh(previousTransport, nextTransport)) {
-                        addLog("Watchdog: refreshed Wi-Fi upstream")
-                        continue
-                    }
-                    addLog("Watchdog: upstream changed to ${getNetName(upstream)}")
-                    requestTransportRecovery("Upstream network changed", fullRestart = false)
-                    return@launch
-                }
-
-                if (mode == AndroidConnectionMode.Tun && isTunTrafficStalled()) {
-                    addLog("Watchdog: TUN traffic has no upstream response")
-                    // A core whose SOCKS port opened is reported as connected, and
-                    // the port opens before the core has touched the server — so
-                    // "connected but nothing loads" and "the exit is unreachable"
-                    // look identical from here. The core knows which it is.
-                    addLog(activeCoreDiagnostics())
-                    requestTransportRecovery("TUN traffic stalled", fullRestart = false)
-                    return@launch
                 }
             }
         }
@@ -2381,7 +2387,11 @@ class OlcboxVpnService : VpnService() {
         }
     }
 
-    private fun stopMobile() {
+    private suspend fun stopMobile() = withContext(NonCancellable) {
+        mobileStopMutex.withLock { stopMobileLocked() }
+    }
+
+    private suspend fun stopMobileLocked() {
         val provider = lastMobileProvider
         val bond = olcRtcBond
         val wasRunning = olcrtc.isRunning() || bond?.isRunning() == true
@@ -2392,18 +2402,18 @@ class OlcboxVpnService : VpnService() {
         // could see had failed to stop.
         runCatching { olcrtc.stop(MOBILE_STOP_TIMEOUT_MS) }
             .onFailure { addLog("olcRTC stop did not finish in time: ${it.message ?: it}") }
-        runCatching { bond?.stop(MOBILE_STOP_TIMEOUT_MS.toInt()) }
-            .onFailure { addLog("olcRTC bond stop did not finish in time: ${it.message ?: it}") }
         olcRtcBond = null
+        bondRoomsJob?.cancelAndJoin()
+        bondRoomsJob = null
         bondRoomPorts = emptyList()
-        bondBalancedRooms = emptyList()
         bondBalancedPlan = null
-        bondMeasuredRooms = emptySet()
         bondLocation = null
         OlcboxVpnState.setBondRooms(null)
         // Also tear down any active sing-box / Xray core (no-op if none running).
         runCatching { stopCoreProcesses() }
-        if ((wasRunning || bond != null) && provider == LocationConfig.PROVIDER_JITSI) {
+        runCatching { bond?.stop(MOBILE_STOP_TIMEOUT_MS.toInt()) }
+            .onFailure { addLog("olcRTC bond stop did not finish in time: ${it.message ?: it}") }
+        if (olcRtcBond == null && (wasRunning || bond != null) && provider == LocationConfig.PROVIDER_JITSI) {
             lastJitsiStopCompletedAtMs = System.currentTimeMillis()
         }
     }
@@ -3250,6 +3260,7 @@ class OlcboxVpnService : VpnService() {
         private const val NETWORK_LOSS_GRACE_MS = 2_500L
         private const val NETWORK_STABILITY_GRACE_MS = 1_500L
         private const val WATCHDOG_INTERVAL_MS = 15_000L
+        private const val BOND_MEASUREMENT_SETTLE_MS = 500L
         private const val WATCHDOG_STALLED_TX_PACKET_DELTA = 8L
         private const val WATCHDOG_STALLED_SAMPLE_LIMIT = 3
         private const val RTC_RECOVERY_GRACE_MS = 2_500L
