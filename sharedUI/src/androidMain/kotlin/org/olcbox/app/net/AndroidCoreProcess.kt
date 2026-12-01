@@ -26,7 +26,7 @@ internal class AndroidCoreProcess(
 ) {
     @Volatile private var process: Process? = null
 
-    private fun binaryPath(): File =
+    internal fun binaryPath(): File =
         File(context.applicationInfo.nativeLibraryDir, soName)
 
     @Synchronized

@@ -188,11 +188,29 @@ class XrayConfigBondTest {
             observatory["subjectSelector"]!!.jsonArray.map { it.jsonPrimitive.content },
         )
         assertEquals(
-            "https://connectivitycheck.gstatic.com/generate_204",
+            "http://cp.cloudflare.com/generate_204",
             observatory["probeUrl"]!!.jsonPrimitive.content,
         )
-        assertEquals("8s", observatory["probeInterval"]!!.jsonPrimitive.content)
-        assertEquals(true, observatory["enableConcurrency"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals("30s", observatory["probeInterval"]!!.jsonPrimitive.content)
+        assertEquals(false, observatory["enableConcurrency"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test fun bondRoutingCanBeReplacedUsingOnlyThePrivateRoutingService() {
+        val scheduling = BondScheduling(2, listOf(0.75, 1.5), fallbackIndex = 1)
+        val startup = Json.parseToJsonElement(
+            XrayConfig.buildVlessBond(
+                spec, listOf(21081, 21082), "u", "p",
+                adaptive = scheduling,
+                routingSocket = "/data/user/0/app/cache/xray.sock",
+            )
+        ).jsonObject
+        val routingUpdate = Json.parseToJsonElement(XrayConfig.buildBondRoutingUpdate(scheduling)).jsonObject
+        val api = startup.getValue("api").jsonObject
+
+        assertEquals(setOf("routing"), routingUpdate.keys)
+        assertEquals(startup["routing"], routingUpdate["routing"])
+        assertEquals("/data/user/0/app/cache/xray.sock,0600", api.getValue("listen").jsonPrimitive.content)
+        assertEquals(listOf("RoutingService"), api.getValue("services").jsonArray.map { it.jsonPrimitive.content })
     }
 
     @Test fun adaptiveBondKeepsCostsAlignedAfterRoomLoss() {

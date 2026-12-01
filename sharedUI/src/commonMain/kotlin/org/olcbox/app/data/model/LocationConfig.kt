@@ -101,10 +101,12 @@ data class LocationConfig(
         )
     }
 
-    fun effectiveBondActiveRooms(): Int {
+    fun effectiveBondActiveRooms(userLimit: Int? = null): Int {
         val total = bondedPaths().size
-        val configured = bondActiveRooms ?: return total
-        return configured.coerceIn(1, total.coerceAtLeast(1))
+        if (total == 0) return 0
+        val base = (bondActiveRooms ?: total).coerceIn(1, total)
+        val limit = userLimit?.takeIf { it > 0 } ?: return base
+        return minOf(base, limit).coerceAtLeast(1)
     }
 
     /** The rooms in the order the engine walks them: the primary, then the extras. */

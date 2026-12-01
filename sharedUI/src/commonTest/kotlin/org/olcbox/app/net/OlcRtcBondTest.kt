@@ -176,6 +176,58 @@ class OlcRtcBondTest {
         bond.stop(5_000)
     }
 
+    @Test
+    fun standbyParksExcessRoomsWithoutRetriesAndRestoresAllOnWake() = runTest {
+        val runtimes = List(6) { FakeRuntime() }
+        val bond = OlcRtcBond(runtimes)
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
+        assertEquals((0..5).toList(), bond.activeIndexes())
+
+        val kept = bond.setStandby(enabled = true, keepCount = 2, stopTimeoutMillis = 5_000)
+        runCurrent()
+        assertEquals(listOf(0, 1), kept)
+        assertEquals(listOf(0, 1), bond.activeIndexes())
+        assertEquals(listOf(true, true, false, false, false, false), runtimes.map { it.running })
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf(0, 1), bond.activeIndexes())
+        assertEquals(listOf(1, 1, 1, 1, 1, 1), runtimes.map { it.startCalls })
+
+        bond.setStandby(enabled = false)
+        runCurrent()
+        assertEquals((0..5).toList(), bond.activeIndexes())
+        assertEquals(listOf(1, 1, 2, 2, 2, 2), runtimes.map { it.startCalls })
+        bond.stop(5_000)
+    }
+
+    @Test
+    fun standbyPrefersAlreadyActiveRoomsWhenSelectingKeptSubset() = runTest {
+        val gates = List(4) { i -> if (i < 2) CompletableDeferred<Unit>() else null }
+        val runtimes = gates.map(::FakeRuntime)
+        val bond = OlcRtcBond(runtimes)
+        bond.start(backgroundScope, 35_000)
+        runCurrent()
+        assertEquals(listOf(2, 3), bond.activeIndexes())
+
+        val kept = bond.setStandby(enabled = true, keepCount = 2, stopTimeoutMillis = 5_000)
+        runCurrent()
+        assertEquals(listOf(2, 3), kept)
+        assertEquals(listOf(2, 3), bond.activeIndexes())
+        assertEquals(listOf(false, false, true, true), runtimes.map { it.running })
+
+        gates[0]?.complete(Unit)
+        gates[1]?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(2, 3), bond.activeIndexes())
+
+        bond.setStandby(enabled = false)
+        runCurrent()
+        assertEquals((0..3).toList(), bond.activeIndexes())
+        bond.stop(5_000)
+    }
+
     private class FakeRuntime(
         private val readyGate: CompletableDeferred<Unit>? = null,
     ) : OlcRtcBondRuntime {

@@ -69,6 +69,7 @@ object XrayConfig {
         verboseLogs: Boolean = false,
         login: SocksLogin? = null,
         adaptive: BondScheduling? = null,
+        routingSocket: String? = null,
     ): String {
         require(roomPorts.isNotEmpty() && roomPorts.toSet().size == roomPorts.size) {
             "a VLESS bond requires distinct room ports"
@@ -76,14 +77,19 @@ object XrayConfig {
         require(spec.plain && spec.transport == TransportSpec.Tcp) {
             "a VLESS room bond requires a plain TCP VLESS endpoint"
         }
-        if (adaptive != null) {
-            require(adaptive.expected == roomPorts.size) { "unexpected adaptive room count" }
-            require(adaptive.costs.size == roomPorts.size) { "adaptive costs must match room ports" }
-            require(adaptive.costs.all { it.isFinite() && it > 0.0 }) { "adaptive costs must be finite and positive" }
-            require(adaptive.fallbackIndex in roomPorts.indices) { "adaptive fallback index is outside the port list" }
+        if (adaptive != null) requireBondScheduling(adaptive, roomPorts.size)
+        require(routingSocket == null || (adaptive != null && routingSocket.startsWith('/') && ',' !in routingSocket)) {
+            "bond routing control requires a filesystem socket and adaptive scheduling"
         }
         return buildJsonObject {
             putJsonObject("log") { put("loglevel", if (verboseLogs) "debug" else "warning") }
+            if (routingSocket != null) {
+                putJsonObject("api") {
+                    put("tag", "bond-routing")
+                    put("listen", "$routingSocket,0600")
+                    putJsonArray("services") { add("RoutingService") }
+                }
+            }
             putJsonArray("inbounds") {
                 addJsonObject {
                     put("tag", "in"); put("listen", "127.0.0.1"); put("port", socksPort)
@@ -152,59 +158,86 @@ object XrayConfig {
                     }
                 }
             }
-            putJsonObject("routing") {
-                put("domainStrategy", "AsIs")
-                putJsonArray("rules") {
-                    if (adaptive != null) {
-                        addJsonObject {
-                            put("type", "field")
-                            putJsonArray("inboundTag") { add("in") }
-                            put("network", "udp")
-                            put("balancerTag", "bond-udp")
-                        }
+            put("routing", bondRouting(roomPorts.size, adaptive))
+            if (adaptive != null) {
+                putJsonObject("observatory") {
+                    putJsonArray("subjectSelector") {
+                        roomPorts.indices.forEach { add("vless-room-${it + 1}") }
                     }
-                    addJsonObject {
-                        put("type", "field")
-                        putJsonArray("inboundTag") { add("in") }
-                        put("balancerTag", "bond")
-                    }
+                    put("probeUrl", "http://cp.cloudflare.com/generate_204")
+                    put("probeInterval", "30s")
+                    put("enableConcurrency", false)
                 }
-                putJsonArray("balancers") {
-                    if (adaptive != null) {
-                        val fallbackTag = "vless-room-${adaptive.fallbackIndex + 1}"
-                        addJsonObject {
-                            put("tag", "bond-udp")
-                            putJsonArray("selector") {
-                                roomPorts.indices.forEach { add("vless-room-${it + 1}") }
-                            }
-                            put("fallbackTag", fallbackTag)
-                            putJsonObject("strategy") { put("type", "leastPing") }
-                        }
+            }
+        }.toString()
+    }
+
+    internal fun buildBondRoutingUpdate(scheduling: BondScheduling): String {
+        requireBondScheduling(scheduling, scheduling.expected)
+        return buildJsonObject {
+            put("routing", bondRouting(scheduling.expected, scheduling))
+        }.toString()
+    }
+
+    private fun requireBondScheduling(adaptive: BondScheduling, roomCount: Int) {
+        require(roomCount > 0) { "a bond requires at least one room" }
+        require(adaptive.expected == roomCount) { "unexpected adaptive room count" }
+        require(adaptive.costs.size == roomCount) { "adaptive costs must match room ports" }
+        require(adaptive.costs.all { it.isFinite() && it > 0.0 }) { "adaptive costs must be finite and positive" }
+        require(adaptive.fallbackIndex in 0 until roomCount) { "adaptive fallback index is outside the port list" }
+    }
+
+    private fun bondRouting(roomCount: Int, adaptive: BondScheduling?) = buildJsonObject {
+        put("domainStrategy", "AsIs")
+        putJsonArray("rules") {
+            if (adaptive != null) {
+                addJsonObject {
+                    put("type", "field")
+                    putJsonArray("inboundTag") { add("in") }
+                    put("network", "udp")
+                    put("balancerTag", "bond-udp")
+                }
+            }
+            addJsonObject {
+                put("type", "field")
+                putJsonArray("inboundTag") { add("in") }
+                put("balancerTag", "bond")
+            }
+        }
+        putJsonArray("balancers") {
+            if (adaptive != null) {
+                val fallbackTag = "vless-room-${adaptive.fallbackIndex + 1}"
+                addJsonObject {
+                    put("tag", "bond-udp")
+                    putJsonArray("selector") {
+                        (0 until roomCount).forEach { add("vless-room-${it + 1}") }
                     }
-                    addJsonObject {
-                        put("tag", "bond")
-                        putJsonArray("selector") {
-                            roomPorts.indices.forEach { add("vless-room-${it + 1}") }
-                        }
-                        if (adaptive == null) {
-                            putJsonObject("strategy") { put("type", "roundRobin") }
-                        } else {
-                            put("fallbackTag", "vless-room-${adaptive.fallbackIndex + 1}")
-                            putJsonObject("strategy") {
-                                put("type", "leastLoad")
-                                putJsonObject("settings") {
-                                    put("expected", adaptive.expected)
-                                    put("maxRTT", "2s")
-                                    put("tolerance", 0.20)
-                                    putJsonArray("baselines") { add("500ms") }
-                                    putJsonArray("costs") {
-                                        adaptive.costs.forEachIndexed { index, cost ->
-                                            addJsonObject {
-                                                put("regexp", false)
-                                                put("match", "vless-room-${index + 1}")
-                                                put("value", cost)
-                                            }
-                                        }
+                    put("fallbackTag", fallbackTag)
+                    putJsonObject("strategy") { put("type", "leastPing") }
+                }
+            }
+            addJsonObject {
+                put("tag", "bond")
+                putJsonArray("selector") {
+                    (0 until roomCount).forEach { add("vless-room-${it + 1}") }
+                }
+                if (adaptive == null) {
+                    putJsonObject("strategy") { put("type", "roundRobin") }
+                } else {
+                    put("fallbackTag", "vless-room-${adaptive.fallbackIndex + 1}")
+                    putJsonObject("strategy") {
+                        put("type", "leastLoad")
+                        putJsonObject("settings") {
+                            put("expected", adaptive.expected)
+                            put("maxRTT", "2s")
+                            put("tolerance", 0.20)
+                            putJsonArray("baselines") { add("500ms") }
+                            putJsonArray("costs") {
+                                adaptive.costs.forEachIndexed { index, cost ->
+                                    addJsonObject {
+                                        put("regexp", false)
+                                        put("match", "vless-room-${index + 1}")
+                                        put("value", cost)
                                     }
                                 }
                             }
@@ -212,17 +245,7 @@ object XrayConfig {
                     }
                 }
             }
-            if (adaptive != null) {
-                putJsonObject("observatory") {
-                    putJsonArray("subjectSelector") {
-                        roomPorts.indices.forEach { add("vless-room-${it + 1}") }
-                    }
-                    put("probeUrl", "https://connectivitycheck.gstatic.com/generate_204")
-                    put("probeInterval", "8s")
-                    put("enableConcurrency", true)
-                }
-            }
-        }.toString()
+        }
     }
 
     /**

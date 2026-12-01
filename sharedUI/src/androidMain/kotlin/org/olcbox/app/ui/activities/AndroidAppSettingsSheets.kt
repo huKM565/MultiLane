@@ -244,6 +244,7 @@ import org.olcbox.app.data.model.RoutingMode
 import org.olcbox.app.data.model.RoutingSettings
 import org.olcbox.app.data.model.SubscriptionSettings
 import org.olcbox.app.ui.components.SubscriptionSettingsScreen
+import org.olcbox.app.ui.components.BondMaxRoomsRow
 import org.olcbox.app.ui.components.BondPacketMuxRow
 import org.olcbox.app.ui.components.OlcrtcHandshakeRow
 import org.olcbox.app.ui.components.RoutingSettingsScreen
@@ -281,6 +282,7 @@ internal fun AppSettingsSheet(
     onSubscriptionSettingsChanged: (SubscriptionSettings) -> Unit = {},
     routingSettings: RoutingSettings = RoutingSettings(),
     onRoutingSettingsChanged: (RoutingSettings) -> Unit = {},
+    availableBondRooms: Int = 0,
     enabled: Boolean,
     isConnectionActive: Boolean,
     onDismiss: () -> Unit,
@@ -413,7 +415,9 @@ internal fun AppSettingsSheet(
                         onRoutingClick = { route = AppSettingsRoute.Routing },
                         onSplitTunnelingClick = { route = AppSettingsRoute.SplitTunneling },
                         onChromeDtlsChanged = { onRoutingSettingsChanged(routingSettings.copy(olcrtcChromeDtls = it)) },
-                        onBondPacketMuxChanged = { onRoutingSettingsChanged(routingSettings.copy(bondPacketMux = it)) }
+                        onBondPacketMuxChanged = { onRoutingSettingsChanged(routingSettings.copy(bondPacketMux = it)) },
+                        availableBondRooms = availableBondRooms,
+                        onBondMaxRoomsChanged = { onRoutingSettingsChanged(routingSettings.copy(bondMaxRooms = it)) }
                     )
 
                     AppSettingsRoute.ConnectionMode -> ConnectionModeSettingsContent(
@@ -592,7 +596,9 @@ private fun ConnectionSettingsContent(
     onRoutingClick: () -> Unit,
     onSplitTunnelingClick: () -> Unit,
     onChromeDtlsChanged: (Boolean) -> Unit,
-    onBondPacketMuxChanged: (Boolean) -> Unit
+    onBondPacketMuxChanged: (Boolean) -> Unit,
+    availableBondRooms: Int,
+    onBondMaxRoomsChanged: (Int?) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -693,6 +699,12 @@ private fun ConnectionSettingsContent(
                 checked = routingSettings.bondPacketMux,
                 enabled = enabled,
                 onCheckedChange = onBondPacketMuxChanged
+            )
+            BondMaxRoomsRow(
+                maxRooms = routingSettings.bondMaxRooms,
+                availableRooms = availableBondRooms,
+                enabled = enabled,
+                onMaxRoomsChanged = onBondMaxRoomsChanged
             )
         }
     }

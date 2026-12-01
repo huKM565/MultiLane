@@ -2,6 +2,7 @@ package org.olcbox.app
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -126,6 +127,7 @@ class QuickSettingsTileService : TileService() {
 
     private fun updateTile(status: VpnStatus) {
         val tile = qsTile ?: return
+        tile.icon = Icon.createWithResource(this, R.mipmap.ic_qs_tile)
         when (status) {
             is VpnStatus.Connected -> {
                 tile.state = Tile.STATE_ACTIVE

@@ -182,6 +182,52 @@ class RoutingSettingsTest {
         )
         assertEquals(false, RoutingSettings(bondPacketMux = true).needsRules)
     }
+
+    @Test fun bondMaxRoomsDefaultsToNullAndPersistsUnderItsName() = runTest {
+        assertEquals(null, Json.decodeFromString(RoutingSettings.serializer(), """{"mode":"global"}""").bondMaxRooms)
+        assertEquals(null, LocationsRepositoryImpl(MemoryLocationsDataSource()).getRoutingSettings().bondMaxRooms)
+
+        val repository = LocationsRepositoryImpl(MemoryLocationsDataSource())
+        repository.saveRoutingSettings(RoutingSettings(bondMaxRooms = 6))
+        assertEquals(6, repository.getRoutingSettings().bondMaxRooms)
+        assertEquals(
+            "6",
+            Json.encodeToJsonElement(RoutingSettings.serializer(), RoutingSettings(bondMaxRooms = 6))
+                .jsonObject["bond_max_rooms"]!!.jsonPrimitive.content
+        )
+        assertEquals(false, RoutingSettings(bondMaxRooms = 6).needsRules)
+    }
+
+    @Test fun effectiveBondActiveRoomsAppliesUserLimitSafely() {
+        val rooms = (1..20).map { i ->
+            org.olcbox.app.data.model.BondRoomConfig(
+                room = "https://meet.example.com/room$i",
+                key = "k$i",
+                provider = org.olcbox.app.data.model.LocationConfig.PROVIDER_JITSI,
+                transport = "datachannel",
+            )
+        }
+        val pool = org.olcbox.app.data.model.LocationConfig(
+            id = rooms.first().room,
+            key = rooms.first().key,
+            bondVlessLink = "vless://00000000-0000-0000-0000-000000000001@1.2.3.4:443",
+            bondedRoomConfigs = rooms,
+        )
+        assertEquals(20, pool.effectiveBondActiveRooms(null))
+        assertEquals(6, pool.effectiveBondActiveRooms(6))
+        assertEquals(1, pool.effectiveBondActiveRooms(1))
+        assertEquals(20, pool.effectiveBondActiveRooms(0))
+        assertEquals(20, pool.effectiveBondActiveRooms(-3))
+        assertEquals(20, pool.effectiveBondActiveRooms(50))
+
+        val cappedPool = pool.copy(bondActiveRooms = 12)
+        assertEquals(12, cappedPool.effectiveBondActiveRooms(null))
+        assertEquals(5, cappedPool.effectiveBondActiveRooms(5))
+        assertEquals(12, cappedPool.effectiveBondActiveRooms(16))
+
+        val plain = org.olcbox.app.data.model.LocationConfig(id = "r1", key = "k1")
+        assertEquals(0, plain.effectiveBondActiveRooms(4))
+    }
 }
 
 /** The bundle in memory and nothing else; the repository's other collaborators keep their defaults. */

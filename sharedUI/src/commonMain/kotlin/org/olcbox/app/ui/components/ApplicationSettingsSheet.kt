@@ -308,6 +308,7 @@ fun ApplicationSettingsSheet(
     /** What leaves through the tunnel. See [RoutingSettings]. */
     routingSettings: RoutingSettings = RoutingSettings(),
     onRoutingSettingsChanged: (RoutingSettings) -> Unit = {},
+    availableBondRooms: Int = 0,
     routingModes: List<RoutingMode> = RoutingMode.entries,
     compactRouting: Boolean = true,
     /**
@@ -447,6 +448,8 @@ fun ApplicationSettingsSheet(
                         ?: routingSettings.killSwitch.takeIf { currentUpdatePlatform().os == "ios" },
                     chromeDtls = routingSettings.olcrtcChromeDtls,
                     bondPacketMux = routingSettings.bondPacketMux,
+                    bondMaxRooms = routingSettings.bondMaxRooms,
+                    availableBondRooms = availableBondRooms,
                     onConnectionModeClick = { route = SharedSettingsRoute.ConnectionMode },
                     onSocksProxyClick = { route = SharedSettingsRoute.SocksProxy },
                     onTunnelDaemonClick = onTunnelDaemonClick,
@@ -459,6 +462,7 @@ fun ApplicationSettingsSheet(
                     },
                     onChromeDtlsChanged = { onRoutingSettingsChanged(routingSettings.copy(olcrtcChromeDtls = it)) },
                     onBondPacketMuxChanged = { onRoutingSettingsChanged(routingSettings.copy(bondPacketMux = it)) },
+                    onBondMaxRoomsChanged = { onRoutingSettingsChanged(routingSettings.copy(bondMaxRooms = it)) },
                     onBack = { route = SharedSettingsRoute.Hub }
                 )
 
@@ -666,12 +670,15 @@ private fun SharedConnectionSettingsContent(
     killSwitch: Boolean?,
     chromeDtls: Boolean,
     bondPacketMux: Boolean,
+    bondMaxRooms: Int?,
+    availableBondRooms: Int,
     onConnectionModeClick: () -> Unit,
     onSocksProxyClick: () -> Unit,
     onTunnelDaemonClick: () -> Unit,
     onKillSwitchChanged: (Boolean) -> Unit,
     onChromeDtlsChanged: (Boolean) -> Unit,
     onBondPacketMuxChanged: (Boolean) -> Unit,
+    onBondMaxRoomsChanged: (Int?) -> Unit,
     onBack: () -> Unit
 ) {
     Column(
@@ -749,6 +756,12 @@ private fun SharedConnectionSettingsContent(
                     checked = bondPacketMux,
                     enabled = true,
                     onCheckedChange = onBondPacketMuxChanged
+                )
+                BondMaxRoomsRow(
+                    maxRooms = bondMaxRooms,
+                    availableRooms = availableBondRooms,
+                    enabled = true,
+                    onMaxRoomsChanged = onBondMaxRoomsChanged
                 )
             }
 

@@ -180,7 +180,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ steps.pin.outputs.olcrtc_sha }}
           path: olcrtc
           submodules: recursive

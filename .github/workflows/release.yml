@@ -326,7 +326,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ needs.release_version.outputs.olcrtc_ref }}
           path: olcrtc
           submodules: recursive
@@ -504,7 +504,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ needs.release_version.outputs.olcrtc_ref }}
           path: olcrtc
           submodules: recursive
@@ -721,7 +721,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ needs.release_version.outputs.olcrtc_ref }}
           path: olcrtc
           submodules: recursive
@@ -921,7 +921,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ needs.release_version.outputs.olcrtc_ref }}
           path: olcrtc
           submodules: recursive
@@ -1119,6 +1119,7 @@ jobs:
           git clone --depth 1 --branch "v${XRAY_VERSION}" \
             https://github.com/XTLS/Xray-core.git "${RUNNER_TEMP}/xray"
           cd "${RUNNER_TEMP}/xray"
+          git apply "${GITHUB_WORKSPACE}/olcbox/scripts/patches/xray-atomic-routing.patch"
           NDK_BIN="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           OUT="${GITHUB_WORKSPACE}/olcbox/androidApp/jniLibs"
 
@@ -1127,7 +1128,7 @@ jobs:
             CGO_ENABLED=1 GOOS=android GOARCH="$1" GOARM=7 \
             CC="${NDK_BIN}/$2-clang" CXX="${NDK_BIN}/$2-clang++" \
             go build -v -trimpath -buildvcs=false -o "${OUT}/$3/libxraycore.so" \
-              -ldflags "-X github.com/xtls/xray-core/core.build=v${XRAY_VERSION} -s -w -buildid= -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" \
+              -ldflags "-X github.com/xtls/xray-core/core.build=v${XRAY_VERSION}-multilane-atomic-routing -s -w -buildid= -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" \
               ./main
           }
 
@@ -1372,7 +1373,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: ${{ needs.release_version.outputs.olcrtc_ref }}
           path: olcrtc
           submodules: recursive

@@ -518,6 +518,10 @@ fun AndroidMainScreen(
             onSubscriptionSettingsChanged = viewModel::updateSubscriptionSettings,
             routingSettings = routingSettings,
             onRoutingSettingsChanged = viewModel::updateRoutingSettings,
+            availableBondRooms = org.olcbox.app.ui.features.locations.availableBondRooms(
+                locationViewModel.locations.toList(),
+                locationViewModel.selectedLocationId
+            ),
             enabled = !homeState.isVpnLoading,
             isConnectionActive = homeState.isVpnConnected,
             onDismiss = {

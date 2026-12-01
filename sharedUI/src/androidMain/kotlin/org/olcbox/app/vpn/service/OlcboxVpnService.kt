@@ -28,8 +28,10 @@ import org.jetbrains.compose.resources.StringResource
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -39,9 +41,11 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +126,7 @@ import org.olcbox.app.vpn.TunSpec
 import org.olcbox.app.vpn.TunnelBridge
 import org.olcbox.app.vpn.TunnelSession
 import org.olcbox.app.vpn.TrafficCounters
+import org.olcbox.app.vpn.TrafficRateSampler
 import org.olcbox.app.vpn.UpstreamCandidate
 import org.olcbox.app.vpn.UpstreamNetworkSelector
 import org.olcbox.app.vpn.UpstreamTransport
@@ -149,6 +154,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.coroutines.coroutineContext
 import org.olcbox.app.log.LogScrubber
+import org.olcbox.app.util.formatByteSize
 
 class OlcboxVpnService : VpnService() {
 
@@ -168,6 +174,19 @@ class OlcboxVpnService : VpnService() {
 
     private var startupJob: Job? = null
     private var watchdogJob: Job? = null
+    private var notificationTrafficJob: Job? = null
+    private var screenStandbyJob: Job? = null
+    private val standbyLock = Any()
+    private val notificationLock = Any()
+    private var notificationVisible = false
+    private var notificationStatusText = "Protecting your connection"
+    private var notificationSpeed: TrafficCounters? = null
+    private var lastRenderedNotificationSpeedText: String? = null
+    @Volatile
+    private var isScreenInteractive = true
+    private var screenReceiverRegistered = false
+    @Volatile
+    private var bondStandbyActive = false
     private var cleanupJob: Job? = null
     private var networkLossJob: Job? = null
     private var recoveryJob: Job? = null
@@ -265,7 +284,6 @@ class OlcboxVpnService : VpnService() {
     private var bondRoomsJob: Job? = null
     private var bondRoomPorts: List<Int> = emptyList()
     private var bondBalancedPlan: BondCorePlan? = null
-    private var bondLocation: LocationConfig? = null
     private var bondMuxRuntime: BondMuxRuntime? = null
     private var bondPacketMuxActive = false
 
@@ -386,14 +404,26 @@ class OlcboxVpnService : VpnService() {
         }
     }
 
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenInteractiveChanged(false)
+                Intent.ACTION_SCREEN_ON -> onScreenInteractiveChanged(true)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         scope.launch { notificationWords = NOTIFICATION_TEXTS.mapValues { resourceString(it.value) } }
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        isScreenInteractive = powerManager.isInteractive
+        wakeLock = powerManager
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Olcbox::VpnWakeLock")
             .apply { setReferenceCounted(false) }
 
+        registerScreenStateReceiver()
         installMobileCallbacks()
         OlcboxVpnState.trafficReader = ::currentTraffic
     }
@@ -444,6 +474,14 @@ class OlcboxVpnService : VpnService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterScreenStateReceiver()
+        cancelScreenStandby()
+        synchronized(notificationLock) {
+            notificationVisible = false
+            notificationTrafficJob?.cancel()
+            notificationTrafficJob = null
+            lastRenderedNotificationSpeedText = null
+        }
         OlcboxVpnState.trafficReader = null
         cleanup(stopService = false)
     }
@@ -1221,6 +1259,11 @@ class OlcboxVpnService : VpnService() {
     }
 
     private fun stopSelfAfterTerminalError() {
+        synchronized(notificationLock) {
+            notificationVisible = false
+            notificationTrafficJob?.cancel()
+            notificationTrafficJob = null
+        }
         if (isCallbackRegistered) {
             runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
             isCallbackRegistered = false
@@ -1319,7 +1362,7 @@ class OlcboxVpnService : VpnService() {
                     startMobileBondMux(bondSpec, bondCorePlan.roomPorts, xrayPort, login)
                 } else {
                     bondPacketMuxActive = false
-                    xrayCore.start(
+                    xrayCore.startBond { routingSocket ->
                         XrayConfig.buildVlessBond(
                             bondSpec,
                             roomPorts = bondCorePlan.roomPorts,
@@ -1329,8 +1372,9 @@ class OlcboxVpnService : VpnService() {
                             verboseLogs = verboseDebugLogs,
                             login = login,
                             adaptive = bondCorePlan.scheduling,
+                            routingSocket = routingSocket,
                         )
-                    )
+                    }
                     if (!waitForSocksPortOpen(xrayPort, MOBILE_READY_TIMEOUT_MS) || !xrayCore.isRunning()) {
                         addLog(xrayCore.diagnostics())
                         error("Xray/olcRTC bond SOCKS not ready on $xrayPort")
@@ -1551,7 +1595,7 @@ class OlcboxVpnService : VpnService() {
             val planned = planBondPaths(config, ::freeLoopbackPort)
             val (paths, ports) = selectBondPlanByOccupancy(
                 planned,
-                config.effectiveBondActiveRooms(),
+                config.effectiveBondActiveRooms(routingSettings.bondMaxRooms),
                 createJitsiOccupancyProbe(),
                 { msg -> android.util.Log.i(TAG, msg) },
                 probeFullPool = false,
@@ -1593,7 +1637,6 @@ class OlcboxVpnService : VpnService() {
                 })
             }
             bondRoomPorts = ports
-            bondLocation = config
             lastMobileProvider = if (paths.any { it.provider == LocationConfig.PROVIDER_JITSI }) {
                 LocationConfig.PROVIDER_JITSI
             } else {
@@ -2116,7 +2159,6 @@ class OlcboxVpnService : VpnService() {
 
     private suspend fun measureMobileBond(
         bond: OlcRtcBond,
-        location: LocationConfig,
         ports: List<Int>,
         requestGeneration: Long,
     ) {
@@ -2126,6 +2168,7 @@ class OlcboxVpnService : VpnService() {
                 OlcboxVpnState.status.value is VpnStatus.Connected
         val samples = mutableMapOf<Int, BondRoomSample?>()
         val probe = HttpBondRoomProbe(socksUsername, socksPassword)
+        var routingConfirmed = true
         bond.readyRooms.collect {
             delay(BOND_MEASUREMENT_SETTLE_MS)
             if (!current()) return@collect
@@ -2142,34 +2185,22 @@ class OlcboxVpnService : VpnService() {
                 val fallback = previousPlan.scheduling.fallbackIndex.takeIf { it in activeRooms }
                     ?: plan.scheduling.fallbackIndex
                 val activePlan = plan.copy(scheduling = plan.scheduling.copy(fallbackIndex = fallback))
-                if (activePlan.scheduling == previousPlan.scheduling) return@withLock
-                rebalanceMobileBond(location, activeRooms, activePlan, previousPlan)
+                if (routingConfirmed && activePlan.scheduling == previousPlan.scheduling) return@withLock
+                routingConfirmed = false
+                try {
+                    if (xrayCore.updateBondRouting(activePlan.scheduling)) {
+                        bondBalancedPlan = activePlan
+                        routingConfirmed = true
+                        bondPlanLogLines(activePlan).forEach(::addLog)
+                        addLog("olcRTC bond updated Xray routing for rooms ${activeRooms.map { it + 1 }}")
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    addLog("olcRTC bond routing update failed: ${error.message}")
+                }
             }
         }
-    }
-
-    private suspend fun rebalanceMobileBond(
-        location: LocationConfig,
-        activeRooms: List<Int>,
-        activePlan: BondCorePlan,
-        previousPlan: BondCorePlan,
-    ): Boolean {
-        val upstream = findActiveUpstreamNetwork() ?: return false
-        bondPlanLogLines(activePlan).forEach(::addLog)
-        addLog("olcRTC bond rooms changed; rebalancing Xray on ${activeRooms.map { it + 1 }}")
-        if (startCore(location, false, routingFor(upstream), upstream, bondCorePlan = activePlan)) {
-            bondBalancedPlan = activePlan
-            return true
-        }
-
-        addLog("olcRTC bond rebalance failed; restoring the previous paths")
-        if (!startCore(location, false, routingFor(upstream), upstream, bondCorePlan = previousPlan)) {
-            addLog("olcRTC bond could not restore the previous paths")
-            return false
-        }
-        if (!ensureBridge()) return false
-        addLog("olcRTC bond restored the previous working paths")
-        return true
     }
 
     private fun startWatchdog() {
@@ -2179,11 +2210,10 @@ class OlcboxVpnService : VpnService() {
         val mode = connectionMode
         watchdogJob = scope.launch {
             val bond = olcRtcBond
-            val location = bondLocation
             val requestGeneration = generation
             val ports = bondRoomPorts
-            if (bond != null && location != null && !bondPacketMuxActive) {
-                launch { measureMobileBond(bond, location, ports, requestGeneration) }
+            if (bond != null && !bondPacketMuxActive && xrayCore.canUpdateBondRouting) {
+                launch { measureMobileBond(bond, ports, requestGeneration) }
             }
             while (isActive && OlcboxVpnState.status.value is VpnStatus.Connected) {
                 delay(WATCHDOG_INTERVAL_MS)
@@ -2279,6 +2309,7 @@ class OlcboxVpnService : VpnService() {
         val cancelledWatchdog = watchdogJob
         cancelledStart?.cancel()
         cancelledWatchdog?.cancel()
+        cancelScreenStandby()
         networkLossJob?.cancel()
         recoveryJob?.cancel()
         recoveryJob = null
@@ -2402,12 +2433,12 @@ class OlcboxVpnService : VpnService() {
         // could see had failed to stop.
         runCatching { olcrtc.stop(MOBILE_STOP_TIMEOUT_MS) }
             .onFailure { addLog("olcRTC stop did not finish in time: ${it.message ?: it}") }
+        cancelScreenStandby()
         olcRtcBond = null
         bondRoomsJob?.cancelAndJoin()
         bondRoomsJob = null
         bondRoomPorts = emptyList()
         bondBalancedPlan = null
-        bondLocation = null
         OlcboxVpnState.setBondRooms(null)
         // Also tear down any active sing-box / Xray core (no-op if none running).
         runCatching { stopCoreProcesses() }
@@ -2923,21 +2954,196 @@ class OlcboxVpnService : VpnService() {
                 .createNotificationChannel(channel)
         }
 
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(statusText),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            } else {
-                0
-            }
-        )
+        synchronized(notificationLock) {
+            notificationStatusText = statusText
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(statusText),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    0
+                }
+            )
+            notificationVisible = true
+        }
     }
 
+    private fun registerScreenStateReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { unregisterReceiver(screenStateReceiver) }
+        screenReceiverRegistered = false
+    }
+
+    private fun onScreenInteractiveChanged(interactive: Boolean) {
+        synchronized(standbyLock) {
+            isScreenInteractive = interactive
+        }
+        updateNotificationTraffic(OlcboxVpnState.status.value)
+        if (interactive) {
+            exitBondStandby()
+        } else {
+            scheduleBondStandby()
+        }
+    }
+
+    private fun scheduleBondStandby() {
+        val bond = olcRtcBond ?: return
+        if (bond.roomCount <= SCREEN_STANDBY_KEEP_ROOMS) return
+        val requestGeneration = generation
+        synchronized(standbyLock) {
+            if (isScreenInteractive) return
+            if (OlcboxVpnState.status.value !is VpnStatus.Connected) return
+            if (bondStandbyActive || screenStandbyJob?.isActive == true) return
+            screenStandbyJob = scope.launch {
+                var enteredStandby = false
+                var committed = false
+                try {
+                    delay(SCREEN_STANDBY_DELAY_MS)
+                    while (isActive) {
+                        if (isScreenInteractive || requestGeneration != generation || bond !== olcRtcBond) return@launch
+                        if (OlcboxVpnState.status.value !is VpnStatus.Connected) return@launch
+                        if (isTrafficIdleForStandby()) break
+                        delay(SCREEN_STANDBY_RECHECK_MS)
+                    }
+                    if (isScreenInteractive || requestGeneration != generation || bond !== olcRtcBond) return@launch
+                    if (OlcboxVpnState.status.value !is VpnStatus.Connected) return@launch
+                    enteredStandby = true
+                    val kept = bond.setStandby(
+                        enabled = true,
+                        keepCount = SCREEN_STANDBY_KEEP_ROOMS,
+                        stopTimeoutMillis = MOBILE_STOP_TIMEOUT_MS.toInt(),
+                    )
+                    committed = synchronized(standbyLock) {
+                        if (!isScreenInteractive &&
+                            requestGeneration == generation &&
+                            bond === olcRtcBond &&
+                            OlcboxVpnState.status.value is VpnStatus.Connected
+                        ) {
+                            bondStandbyActive = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (!committed) return@launch
+                    syncBondMuxActivePorts(kept)
+                    addLog("Screen standby: keeping ${kept.size}/${bond.roomCount} bond rooms active")
+                } finally {
+                    if (enteredStandby && !committed && requestGeneration == generation && bond === olcRtcBond) {
+                        bond.setStandby(enabled = false)
+                        syncBondMuxActivePorts(null)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun isTrafficIdleForStandby(): Boolean {
+        val before = currentTraffic() ?: return true
+        val startedAt = SystemClock.elapsedRealtime()
+        delay(SCREEN_STANDBY_TRAFFIC_SAMPLE_MS)
+        val after = currentTraffic() ?: return true
+        val elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+        val deltaBytes = (after.bytesIn - before.bytesIn).coerceAtLeast(0L) +
+            (after.bytesOut - before.bytesOut).coerceAtLeast(0L)
+        val bytesPerSec = deltaBytes * 1_000L / elapsedMs
+        return bytesPerSec <= SCREEN_STANDBY_IDLE_BYTES_PER_SEC
+    }
+
+    private fun exitBondStandby() {
+        val shouldRestore = synchronized(standbyLock) {
+            screenStandbyJob?.cancel()
+            screenStandbyJob = null
+            val wasActive = bondStandbyActive
+            bondStandbyActive = false
+            wasActive
+        }
+        if (!shouldRestore) return
+        val bond = olcRtcBond ?: return
+        val requestGeneration = generation
+        scope.launch {
+            if (requestGeneration != generation || bond !== olcRtcBond) return@launch
+            bond.setStandby(enabled = false)
+            syncBondMuxActivePorts(null)
+            addLog("Screen active: restoring all ${bond.roomCount} bond rooms")
+        }
+    }
+
+    private fun cancelScreenStandby() {
+        synchronized(standbyLock) {
+            screenStandbyJob?.cancel()
+            screenStandbyJob = null
+            bondStandbyActive = false
+        }
+    }
+
+    private fun syncBondMuxActivePorts(keptIndexes: List<Int>?) {
+        if (!bondPacketMuxActive) return
+        val rt = bondMuxRuntime ?: return
+        val csv = if (keptIndexes == null) {
+            ""
+        } else {
+            val ports = bondRoomPorts
+            keptIndexes.mapNotNull { ports.getOrNull(it) }.joinToString(",")
+        }
+        runCatching { rt.setActiveRoomPortsCSV(csv) }
+    }
+
+    private fun formatNotificationSpeed(speed: TrafficCounters): String =
+        "↓ ${formatByteSize(speed.bytesIn)}/s · ↑ ${formatByteSize(speed.bytesOut)}/s"
+
     private fun updateNotification(status: String) {
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(NOTIFICATION_ID, buildNotification(status))
+        synchronized(notificationLock) {
+            notificationStatusText = status
+            if (notificationVisible) {
+                lastRenderedNotificationSpeedText = notificationSpeed
+                    ?.takeIf { OlcboxVpnState.status.value is VpnStatus.Connected }
+                    ?.let(::formatNotificationSpeed)
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .notify(NOTIFICATION_ID, buildNotification(status))
+            }
+        }
+    }
+
+    private fun updateNotificationTraffic(status: VpnStatus) {
+        synchronized(notificationLock) {
+            notificationTrafficJob?.cancel()
+            notificationTrafficJob = null
+            notificationSpeed = null
+            lastRenderedNotificationSpeedText = null
+            if (!notificationVisible || !isScreenInteractive || status !is VpnStatus.Connected || connectionMode != AndroidConnectionMode.Tun) return
+            notificationTrafficJob = scope.launch {
+                val sampler = TrafficRateSampler()
+                sampler.sample(currentTraffic(), SystemClock.elapsedRealtime())
+                while (isActive) {
+                    delay(1_000)
+                    val speed = sampler.sample(currentTraffic(), SystemClock.elapsedRealtime())
+                    synchronized(notificationLock) {
+                        if (isActive && notificationVisible && isScreenInteractive && OlcboxVpnState.status.value is VpnStatus.Connected) {
+                            val rendered = speed?.let(::formatNotificationSpeed)
+                            if (rendered != lastRenderedNotificationSpeedText) {
+                                notificationSpeed = speed
+                                lastRenderedNotificationSpeedText = rendered
+                                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                                    .notify(NOTIFICATION_ID, buildNotification(notificationStatusText))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -2955,12 +3161,17 @@ class OlcboxVpnService : VpnService() {
             .takeIf { it != 0 }
             ?: android.R.drawable.ic_dialog_info
 
-    private fun buildNotification(status: String) =
-        NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+    private fun buildNotification(status: String): android.app.Notification {
+        val speed = notificationSpeed.takeIf { OlcboxVpnState.status.value is VpnStatus.Connected }
+        val text = speed?.let(::formatNotificationSpeed) ?: localized(status)
+        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle(localized("MultiLane ${activeModeLabel()}"))
-            .setContentText(localized(status))
+            .setContentText(text)
+            .setSubText(if (speed != null) localized(status) else null)
             .setSmallIcon(notificationSmallIconRes())
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(getAppPendingIntent())
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -2974,6 +3185,7 @@ class OlcboxVpnService : VpnService() {
             )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
+    }
 
     private fun getAppPendingIntent(): PendingIntent {
         return PendingIntent.getActivity(
@@ -3010,6 +3222,12 @@ class OlcboxVpnService : VpnService() {
             OlcboxVpnState.channelProbe = null
         }
         OlcboxVpnState.setStatus(status, hold)
+        updateNotificationTraffic(status)
+        if (status is VpnStatus.Connected) {
+            if (!isScreenInteractive) scheduleBondStandby()
+        } else {
+            cancelScreenStandby()
+        }
         publishSystemVpnMode(status)
     }
 
@@ -3278,6 +3496,11 @@ class OlcboxVpnService : VpnService() {
         private const val SOCKET_CONNECT_TIMEOUT_MS = 150
         private const val WAKE_LOCK_REFRESH_INTERVAL_MS = 30_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 2 * 60 * 1000L
+        private const val SCREEN_STANDBY_KEEP_ROOMS = 2
+        private const val SCREEN_STANDBY_DELAY_MS = 45_000L
+        private const val SCREEN_STANDBY_TRAFFIC_SAMPLE_MS = 5_000L
+        private const val SCREEN_STANDBY_RECHECK_MS = 30_000L
+        private const val SCREEN_STANDBY_IDLE_BYTES_PER_SEC = 32L * 1024L
         private const val TUN_MTU = 1500
 
         /** Under filesDir, so a cache sweep cannot take the lists out from under a running core. */

@@ -34,3 +34,13 @@ fun subscriptionShareItems(items: List<LocationItem>): List<SubscriptionShareIte
             )
         }
 }
+
+fun availableBondRooms(items: List<LocationItem>, selectedId: String? = null): Int {
+    val selected = selectedId?.let { id ->
+        items.firstOrNull { it.storageId == id }?.config?.normalized()?.effectiveBondActiveRooms()
+    }?.takeIf { it > 1 }
+    if (selected != null) return selected
+    return items.mapNotNull { it.config?.normalized()?.effectiveBondActiveRooms()?.takeIf { count -> count > 1 } }
+        .maxOrNull()
+        ?: 0
+}

@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
 from PIL import Image, ImageDraw, ImageFont
 import json
-import math
 import os
 import sys
 
-SS = 8
-
 BG = "#07080D"
-CYAN = "#22D3EE"
-CYAN_BRIGHT = "#67E8F9"
-CYAN_MID = "#0891B2"
-CORAL = "#FF8A65"
 
 DENSITIES = {
     "hdpi": (72, 162, 36),
@@ -27,66 +20,38 @@ ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
 </adaptive-icon>
 """
 
-LANE_ANGLE_DEG = 32.0
-STREAMS = (
-    (-5.6, -9.2, 4.2, 2.5, CYAN_MID, 0.78),
-    (0.0, -10.4, 8.2, 2.85, CYAN, 1.0),
-    (5.6, -6.2, 9.6, 2.5, CORAL, 1.0),
-)
-
-INK_SPAN = 25.0
-INK_CENTRE_Y = 16.0
-INK_RADIUS = 13.0
-
-ADAPTIVE_SAFE_DIAMETER = (72.0 / 108.0) * 0.96
-ADAPTIVE_INK_FRACTION = ADAPTIVE_SAFE_DIAMETER * INK_SPAN / (2 * INK_RADIUS)
+ADAPTIVE_SAFE_RADIUS = (36.0 / 108.0) * 0.92
+MARK_MAX_NORM_RADIUS = 0.7044
+ADAPTIVE_INK_FRACTION = ADAPTIVE_SAFE_RADIUS / MARK_MAX_NORM_RADIUS
 
 
-def _hex_rgb(colour: str) -> tuple[int, int, int]:
-    return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+def _load_mark() -> Image.Image:
+    here = os.path.dirname(os.path.abspath(__file__))
+    return Image.open(os.path.join(here, "appicon-mark.png")).convert("RGBA")
 
 
-def _blend(colour: str, alpha: float) -> tuple[int, int, int, int]:
-    c = _hex_rgb(colour)
-    b = _hex_rgb(BG)
-    return tuple(round(b[i] + (c[i] - b[i]) * alpha) for i in range(3)) + (255,)
+def _fit_mark(mark: Image.Image, target_w: int, target_h: int) -> Image.Image:
+    scale = min(target_w / mark.width, target_h / mark.height)
+    w = max(1, round(mark.width * scale))
+    h = max(1, round(mark.height * scale))
+    return mark.resize((w, h), Image.LANCZOS)
 
 
-def _rounded_line(d: ImageDraw.ImageDraw, p0, p1, width: int, fill) -> None:
-    d.line([p0, p1], fill=fill, width=width)
-    r = width / 2.0
-    for x, y in (p0, p1):
-        d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+def _paste_mark(canvas: Image.Image, mark: Image.Image, cx: float, cy: float, span: float, mono: bool) -> None:
+    fitted = _fit_mark(mark, round(span), round(span))
+    if mono:
+        alpha = fitted.getchannel("A")
+        solid = Image.new("RGBA", fitted.size, (255, 255, 255, 255))
+        solid.putalpha(alpha)
+        fitted = solid
+    x = round(cx - fitted.width / 2.0)
+    y = round(cy - fitted.height / 2.0)
+    canvas.alpha_composite(fitted, (x, y))
 
 
-def _mark(d: ImageDraw.ImageDraw, u: float, cx: float, cy: float, mono: bool) -> None:
-    ang = math.radians(LANE_ANGLE_DEG)
-    dx, dy = math.cos(ang), -math.sin(ang)
-    px, py = -dy, dx
-
-    for off, t0, t1, stroke, col, alpha in STREAMS:
-        ox, oy = px * off * u, py * off * u
-        w = max(1, round(stroke * u))
-        p0 = (cx + dx * t0 * u + ox, cy + dy * t0 * u + oy)
-        p1 = (cx + dx * t1 * u + ox, cy + dy * t1 * u + oy)
-        fill = (255, 255, 255, round(255 * alpha)) if mono else _blend(col, alpha)
-        _rounded_line(d, p0, p1, w, fill)
-
-        trail = (cx + dx * (t0 - 2.6) * u + ox, cy + dy * (t0 - 2.6) * u + oy)
-        tr = (stroke * 0.44) * u
-        tfill = (255, 255, 255, round(255 * 0.42)) if mono else _blend(col, 0.38)
-        d.ellipse([trail[0] - tr, trail[1] - tr, trail[0] + tr, trail[1] + tr], fill=tfill)
-
-    dot_r = 1.75 * u
-    ox, oy = px * (-5.6) * u, py * (-5.6) * u
-    hx = cx + dx * 8.4 * u + ox
-    hy = cy + dy * 8.4 * u + oy
-    hfill = (255, 255, 255, 255) if mono else _hex_rgb(CYAN_BRIGHT) + (255,)
-    d.ellipse([hx - dot_r, hy - dot_r, hx + dot_r, hy + dot_r], fill=hfill)
-
-
-def tile(size: int) -> Image.Image:
-    s = size * SS
+def tile(size: int, mark: Image.Image) -> Image.Image:
+    ss = 4
+    s = size * ss
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     u = s / 32.0
@@ -97,7 +62,7 @@ def tile(size: int) -> Image.Image:
         outline=(34, 211, 238, 32),
         width=max(1, round(0.35 * u)),
     )
-    _mark(d, u, s / 2.0, s / 2.0, mono=False)
+    _paste_mark(img, mark, s / 2.0, s / 2.0, s * 0.56, mono=False)
     return img.resize((size, size), Image.LANCZOS)
 
 
@@ -105,40 +70,31 @@ def adaptive_background(size: int) -> Image.Image:
     return Image.new("RGBA", (size, size), BG)
 
 
-def _glyph_only(size: int, fraction: float, mono: bool) -> Image.Image:
-    s = size * SS
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    u = (s * fraction) / INK_SPAN
-    _mark(d, u, s / 2.0, s / 2.0 + (16.0 - INK_CENTRE_Y) * u, mono=mono)
-    return img.resize((size, size), Image.LANCZOS)
+def adaptive_foreground(size: int, mark: Image.Image) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    _paste_mark(img, mark, size / 2.0, size / 2.0, size * ADAPTIVE_INK_FRACTION, mono=False)
+    return img
 
 
-def adaptive_foreground(size: int) -> Image.Image:
-    return _glyph_only(size, fraction=ADAPTIVE_INK_FRACTION, mono=False)
+def qs_tile(size: int, mark: Image.Image) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    _paste_mark(img, mark, size / 2.0, size / 2.0, size * 0.72, mono=True)
+    return img
 
 
-def qs_tile(size: int) -> Image.Image:
-    return _glyph_only(size, fraction=0.90, mono=True)
+def ios_icon(size: int, mark: Image.Image) -> Image.Image:
+    img = Image.new("RGBA", (size, size), BG)
+    _paste_mark(img, mark, size / 2.0, size / 2.0, size * 0.58, mono=False)
+    return img.convert("RGB")
 
 
-def ios_icon(size: int) -> Image.Image:
-    s = size * SS
-    img = Image.new("RGB", (s, s), BG)
-    d = ImageDraw.Draw(img)
-    u = (s * 0.72) / INK_SPAN
-    _mark(d, u, s / 2.0, s / 2.0 + (16.0 - INK_CENTRE_Y) * u, mono=False)
-    return img.resize((size, size), Image.LANCZOS)
-
-
-def tv_banner() -> Image.Image:
+def tv_banner(mark: Image.Image) -> Image.Image:
     w, h = 320, 180
     ss = 4
-    img = Image.new("RGB", (w * ss, h * ss), BG)
-    d = ImageDraw.Draw(img)
-    u = (h * ss * 0.48) / 32.0
-    _mark(d, u, 74 * ss, h * ss / 2.0, mono=False)
+    img = Image.new("RGBA", (w * ss, h * ss), BG)
+    _paste_mark(img, mark, 68 * ss, h * ss / 2.0, h * ss * 0.44, mono=False)
 
+    d = ImageDraw.Draw(img)
     font = None
     for path in (
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -152,8 +108,8 @@ def tv_banner() -> Image.Image:
     bbox = d.textbbox((0, 0), "MultiLane", font=font)
     th = bbox[3] - bbox[1]
     ty = (h * ss - th) / 2.0 - bbox[1]
-    d.text((122 * ss, ty), "MultiLane", fill="#F1F5F9", font=font)
-    return img.resize((w, h), Image.LANCZOS)
+    d.text((120 * ss, ty), "MultiLane", fill="#F1F5F9", font=font)
+    return img.convert("RGB").resize((w, h), Image.LANCZOS)
 
 
 def save(img: Image.Image, path: str) -> None:
@@ -163,14 +119,15 @@ def save(img: Image.Image, path: str) -> None:
 
 
 def main(root: str) -> None:
+    mark = _load_mark()
     res = os.path.join(root, "androidApp/src/main/res")
 
     for dpi, (legacy_px, adaptive_px, tile_px) in DENSITIES.items():
         base = os.path.join(res, f"mipmap-{dpi}")
-        save(tile(legacy_px), os.path.join(base, "ic_launcher.png"))
+        save(tile(legacy_px, mark), os.path.join(base, "ic_launcher.png"))
         save(adaptive_background(adaptive_px), os.path.join(base, "ic_launcher_background.png"))
-        save(adaptive_foreground(adaptive_px), os.path.join(base, "ic_launcher_foreground.png"))
-        save(qs_tile(tile_px), os.path.join(base, "ic_qs_tile.png"))
+        save(adaptive_foreground(adaptive_px, mark), os.path.join(base, "ic_launcher_foreground.png"))
+        save(qs_tile(tile_px, mark), os.path.join(base, "ic_qs_tile.png"))
 
     xml_dir = os.path.join(res, "mipmap-anydpi-v26")
     os.makedirs(xml_dir, exist_ok=True)
@@ -179,13 +136,18 @@ def main(root: str) -> None:
         fh.write(ADAPTIVE_XML)
     print(f"wrote {xml_path}")
 
-    save(tile(512), os.path.join(res, "playstore_icon.png"))
-    save(tv_banner(), os.path.join(res, "drawable-xhdpi/tv_banner.png"))
+    play_icon = tile(512, mark)
+    save(play_icon, os.path.join(res, "playstore_icon.png"))
+    flat_play = Image.new("RGB", play_icon.size, BG)
+    flat_play.paste(play_icon, (0, 0), play_icon)
+    save(flat_play, os.path.join(root, "docs/play/icon-512.png"))
+
+    save(tv_banner(mark), os.path.join(res, "drawable-xhdpi/tv_banner.png"))
 
     icons = os.path.join(root, "desktopApp/appIcons")
-    save(tile(512), os.path.join(icons, "LinuxIcon.png"))
+    save(tile(512, mark), os.path.join(icons, "LinuxIcon.png"))
 
-    master = tile(1024)
+    master = tile(1024, mark)
     ico_path = os.path.join(icons, "WindowsIcon.ico")
     master.save(
         ico_path,
@@ -198,7 +160,7 @@ def main(root: str) -> None:
     print(f"wrote {icns_path}")
 
     appiconset = os.path.join(root, "iosApp/iosApp/Assets.xcassets/AppIcon.appiconset")
-    save(ios_icon(1024), os.path.join(appiconset, "AppIcon1024.png"))
+    save(ios_icon(1024, mark), os.path.join(appiconset, "AppIcon1024.png"))
 
     with open(os.path.join(root, "iosApp/iosApp/Assets.xcassets/Contents.json"), "w") as fh:
         json.dump({"info": {"author": "xcode", "version": 1}}, fh, indent=2)

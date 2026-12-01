@@ -185,6 +185,7 @@ class DesktopBondIntegrationTest {
         assertTrue("if (bondPacketMuxActive && singBoxCore.isRunning() && isBondCarrierRunning()) return true" in refreshBody)
         assertTrue("if (bondPacketMuxActive) return restartDesktopBondMux(line, bond)" in refreshBody)
         assertTrue("bondMuxCore.stopNow()" in stopCoresBody, "stopDesktopCores does not stop bondMuxCore")
+        assertTrue("config.effectiveBondActiveRooms(bondMaxRooms)" in startBody)
     }
 
     private fun section(startMarker: String, endMarker: String): String {

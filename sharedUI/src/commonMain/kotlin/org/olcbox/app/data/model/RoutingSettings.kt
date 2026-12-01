@@ -111,7 +111,9 @@ data class RoutingSettings(
     @SerialName("kill_switch")
     val killSwitch: Boolean = false,
     @SerialName("bond_packet_mux")
-    val bondPacketMux: Boolean = false
+    val bondPacketMux: Boolean = false,
+    @SerialName("bond_max_rooms")
+    val bondMaxRooms: Int? = null
 ) {
     /** Whether anything here asks for rules at all: a mode other than Global, or a rule of your own. */
     val needsRules: Boolean

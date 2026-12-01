@@ -942,6 +942,7 @@ class DesktopVpnManager(
                             frontListenHost = frontListenHost,
                             preferredFrontPort = socksSettings.port.takeIf { directProxyFront },
                             bondPacketMux = routingSettings.bondPacketMux,
+                            bondMaxRooms = routingSettings.bondMaxRooms,
                         )
                         effectiveSocksPort = frontPort!!
                         activeCorePort = frontPort
@@ -1758,12 +1759,13 @@ class DesktopVpnManager(
         frontListenHost: String = PacServer.LOCAL_SOCKS_HOST,
         preferredFrontPort: Int? = null,
         bondPacketMux: Boolean = false,
+        bondMaxRooms: Int? = null,
     ): Int {
         val config = location.normalized()
         val planned = planBondPaths(config, ::allocateBondPort)
         val (paths, ports) = selectBondPlanByOccupancy(
             planned,
-            config.effectiveBondActiveRooms(),
+            config.effectiveBondActiveRooms(bondMaxRooms),
             createJitsiOccupancyProbe(),
             ::addLog,
         )

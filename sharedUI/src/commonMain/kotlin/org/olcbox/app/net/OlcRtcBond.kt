@@ -8,16 +8,17 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 
 interface OlcRtcBondRuntime {
@@ -36,7 +37,10 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
     private val lifecycle = Mutex()
     private val roomLocks = runtimes.map { Mutex() }
     private val ready = MutableStateFlow<Set<Int>>(emptySet())
+    private val parkedRooms = MutableStateFlow<Set<Int>>(emptySet())
     val readyRooms = ready.asStateFlow()
+    val roomCount: Int
+        get() = runtimes.size
     private var workers: Job? = null
 
     init {
@@ -87,13 +91,29 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
         var firstAttempt = true
         var retryDelayMillis = 1_000L
         while (coroutineContext.isActive) {
+            if (index in parkedRooms.value) {
+                ready.update { it - index }
+                parkedRooms.first { index !in it }
+                retryDelayMillis = 1_000L
+                continue
+            }
             val failure = try {
-                roomLocks[index].withLock {
+                val started = roomLocks[index].withLock {
                     coroutineContext.ensureActive()
-                    runtime.start()
+                    if (index in parkedRooms.value) {
+                        false
+                    } else {
+                        runtime.start()
+                        true
+                    }
                 }
+                if (!started) continue
                 runtime.waitReady(timeoutMillis)
                 coroutineContext.ensureActive()
+                if (index in parkedRooms.value) {
+                    roomLocks[index].withLock { runCatching { runtime.stop(stopTimeoutMillis) } }
+                    continue
+                }
                 ready.update { it + index }
                 null
             } catch (error: CancellationException) {
@@ -106,13 +126,57 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
             firstAttempt = false
             if (failure == null) {
                 retryDelayMillis = 1_000L
-                while (runtime.isRunning()) delay(500)
+                while (runtime.isRunning() && index !in parkedRooms.value) {
+                    withTimeoutOrNull(ROOM_POLL_INTERVAL_MS) {
+                        parkedRooms.first { index in it }
+                    }
+                }
                 ready.update { it - index }
+                if (index in parkedRooms.value) continue
             } else {
                 roomLocks[index].withLock { runCatching { runtime.stop(stopTimeoutMillis) } }
+                if (index in parkedRooms.value) continue
             }
-            delay(retryDelayMillis)
+            withTimeoutOrNull(retryDelayMillis) {
+                parkedRooms.first { index in it }
+            }
+            if (index in parkedRooms.value) continue
             retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(15_000L)
+        }
+    }
+
+    suspend fun setStandby(
+        enabled: Boolean,
+        keepCount: Int = 2,
+        stopTimeoutMillis: Int = 5_000,
+    ): List<Int> = withContext(NonCancellable) {
+        lifecycle.withLock {
+            if (workers == null) return@withLock emptyList()
+            if (!enabled) {
+                parkedRooms.value = emptySet()
+                return@withLock activeIndexes()
+            }
+            val targetKeep = keepCount.coerceAtLeast(1)
+            if (runtimes.size <= targetKeep) return@withLock activeIndexes()
+            val kept = buildList {
+                activeIndexes().forEach { idx ->
+                    if (size < targetKeep) add(idx)
+                }
+                runtimes.indices.forEach { idx ->
+                    if (size < targetKeep && idx !in this) add(idx)
+                }
+            }.sorted()
+            val toPark = runtimes.indices.toSet() - kept.toSet()
+            parkedRooms.value = toPark
+            ready.update { it - toPark }
+            coroutineScope {
+                toPark.map { index ->
+                    async {
+                        roomLocks[index].withLock { runCatching { runtimes[index].stop(stopTimeoutMillis) } }
+                    }
+                }.awaitAll()
+            }
+            kept
         }
     }
 
@@ -137,6 +201,7 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
                 }.awaitAll()
             }
             running.join()
+            parkedRooms.value = emptySet()
             ready.value = emptySet()
             workers = null
             results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
@@ -157,5 +222,9 @@ class OlcRtcBond(private val runtimes: List<OlcRtcBondRuntime>) {
             }
         }
         firstError?.let { throw it }
+    }
+
+    private companion object {
+        const val ROOM_POLL_INTERVAL_MS = 2_000L
     }
 }

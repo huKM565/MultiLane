@@ -641,6 +641,10 @@ private fun runDesktopApplication(args: Array<String>) = application {
                         subscriptionSettings = subscriptionSettings,
                         routingSettings = routingSettings,
                         onRoutingSettingsChanged = dependencies.homeViewModel::updateRoutingSettings,
+                        availableBondRooms = org.olcbox.app.ui.features.locations.availableBondRooms(
+                            dependencies.locationViewModel.locations.toList(),
+                            dependencies.locationViewModel.selectedLocationId
+                        ),
                         routingModes = desktopRoutingModes(),
                         routingUnavailableReason = desktopRoutingUnavailableReason(effectiveConnectionMode?.mode)?.let { localizedDesktopText(it) },
                         routingNote = desktopRoutingNote()?.let { localizedDesktopText(it) },

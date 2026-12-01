@@ -180,20 +180,20 @@ class OlcboxVpnServiceNativeRunTest {
     fun bondMeasurementsKeepRunningCoresWhenSchedulingIsUnchanged() {
         val body = member("measureMobileBond")
 
-        val unchanged = body.indexOf("if (activePlan.scheduling == previousPlan.scheduling) return@withLock")
-        assertTrue(unchanged >= 0 && unchanged < body.indexOf("rebalanceMobileBond("))
+        val unchanged = body.indexOf("if (routingConfirmed && activePlan.scheduling == previousPlan.scheduling) return@withLock")
+        assertTrue(unchanged >= 0 && unchanged < body.indexOf("xrayCore.updateBondRouting("))
     }
 
     @Test
-    fun bondRebalanceRestoresTheLastWorkingCoreAfterReplacementFailure() {
-        val body = member("rebalanceMobileBond")
-
-        val replacement = body.indexOf("bondCorePlan = activePlan")
-        val rollback = body.indexOf("bondCorePlan = previousPlan")
-        assertFalse("measureBondRooms(" in body, "speed measurements must finish before taking the tunnel lock")
-        assertTrue(replacement >= 0, "rebalance does not try the new adaptive plan")
-        assertTrue(rollback > replacement, "rebalance does not restore the previous working plan after a failure")
-        assertTrue("ensureBridge()" in body.substring(rollback), "a restored core on a new port would leave tun2socks on the old one")
+    fun bondMeasurementsNeverRestartTheTunnelToChangeWeights() {
+        val body = member("measureMobileBond")
+        val lock = body.indexOf("tunnelMutex.withLock")
+        val measurement = body.indexOf("measureBondRooms(")
+        assertTrue(measurement in 0 until lock)
+        assertTrue("xrayCore.updateBondRouting(" in body)
+        assertFalse("rebalanceMobileBond(" in body)
+        assertFalse("startCore(" in body)
+        assertFalse("stopCoreProcesses(" in body)
     }
 
     @Test
@@ -235,11 +235,25 @@ class OlcboxVpnServiceNativeRunTest {
         assertTrue("startMobileBondMux(" in coreBody, "startCore does not invoke startMobileBondMux")
         assertTrue("isBondCarrierRunning()" in coreBody, "startCore alive lambda does not use isBondCarrierRunning()")
         assertTrue("isBondCarrierRunning()" in transportBody, "isActiveTransportRunning does not use isBondCarrierRunning()")
-        assertTrue("if (bond != null && location != null && !bondPacketMuxActive)" in watchdogBody)
+        assertTrue("if (bond != null && !bondPacketMuxActive && xrayCore.canUpdateBondRouting)" in watchdogBody)
         assertTrue("stopMobileBondMux()" in stopCoresBody, "stopCoreProcesses does not stop bondMux")
         val muxBody = member("startMobileBondMux")
         val stopPos = muxBody.indexOf("stopMobileBondMux()")
         val flagPos = muxBody.indexOf("bondPacketMuxActive = true")
         assertTrue(stopPos >= 0 && flagPos > stopPos, "startMobileBondMux must set bondPacketMuxActive = true AFTER stopMobileBondMux()")
+    }
+
+    @Test
+    fun screenOffPausesNotificationTrafficAndDeduplicatesUpdates() {
+        val onCreateBody = member("onCreate")
+        val onDestroyBody = member("onDestroy")
+        val trafficBody = member("updateNotificationTraffic")
+        val bondStartBody = member("startMobileBond")
+
+        assertTrue("registerScreenStateReceiver()" in onCreateBody)
+        assertTrue("unregisterScreenStateReceiver()" in onDestroyBody)
+        assertTrue("!isScreenInteractive" in trafficBody)
+        assertTrue("rendered != lastRenderedNotificationSpeedText" in trafficBody)
+        assertTrue("config.effectiveBondActiveRooms(routingSettings.bondMaxRooms)" in bondStartBody)
     }
 }

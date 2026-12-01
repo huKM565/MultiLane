@@ -85,7 +85,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: proofkit
           path: olcrtc
           submodules: recursive
@@ -177,7 +177,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: proofkit
           path: olcrtc
           submodules: recursive
@@ -394,7 +394,7 @@ jobs:
       - name: Checkout olcrtc
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
+          repository: huKM565/MeetPipe
           ref: proofkit
           path: olcrtc
           submodules: recursive

@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release version'
         required: false
-        default: '1.0.474'
+        default: '1.0.481'
         type: string
       attach_run_id:
         description: 'Existing run ID to attach to GitHub Release without rebuilding'
@@ -54,8 +54,8 @@ jobs:
       - name: Checkout pinned olcRTC
         uses: actions/checkout@v7
         with:
-          repository: huKM565/olcrtc
-          ref: be5bd51f6da589c4a0d395c4c23e9df2b16bad4b
+          repository: huKM565/MeetPipe
+          ref: eee26638df83740323a8d6711b2096e02981238c
           path: olcrtc
           submodules: recursive
 
