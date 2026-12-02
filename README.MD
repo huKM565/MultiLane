@@ -150,6 +150,6 @@ ghostlane://add?url=<payload>
 
 ## Благодарности и лицензия
 
-MultiLane основан на [Ghostlane](https://github.com/ghostlane-project/ghostlane) и [alananisimov/olcbox](https://github.com/alananisimov/olcbox), использует [olcRTC](https://github.com/huKM565/olcrtc), [sing-box](https://github.com/SagerNet/sing-box) и [Xray-core](https://github.com/XTLS/Xray-core).
+MultiLane основан на [Ghostlane](https://github.com/ghostlane-project/ghostlane) и [alananisimov/olcbox](https://github.com/alananisimov/olcbox), использует [MeetPipe (olcRTC)](https://github.com/huKM565/MeetPipe), [sing-box](https://github.com/SagerNet/sing-box) и [Xray-core](https://github.com/XTLS/Xray-core).
 
 Условия лицензирования — в [LICENSE](LICENSE) и [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
