@@ -88,7 +88,7 @@
     <string name="connection_mode_local_socks">Локальный SOCKS5 / HTTP-прокси</string>
     <string name="connection_mode_proxy">Прокси</string>
     <string name="connection_not_connected">Не подключено</string>
-    <string name="connection_settings_android_value">TUN, прокси SOCKS5 / HTTP и маршрутизация приложений</string>
+    <string name="connection_settings_android_value">TUN и маршрутизация приложений</string>
     <string name="connection_settings_title">Настройки подключения</string>
     <string name="connection_system_tunnel">Туннель для всей системы</string>
     <string name="connection_tun_mode">Режим TUN</string>

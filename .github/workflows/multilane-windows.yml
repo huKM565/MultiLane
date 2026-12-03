@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release version'
         required: false
-        default: '1.0.481'
+        default: '1.0.482'
         type: string
       attach_run_id:
         description: 'Existing run ID to attach to GitHub Release without rebuilding'
@@ -55,7 +55,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: huKM565/MeetPipe
-          ref: eee26638df83740323a8d6711b2096e02981238c
+          ref: 6bcdda23eb0184d113b3de1f6239c606ff4d3857
           path: olcrtc
           submodules: recursive
 

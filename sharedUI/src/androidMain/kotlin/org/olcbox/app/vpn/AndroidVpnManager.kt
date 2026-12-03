@@ -75,7 +75,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
         OlcboxVpnState.bondRoomReplay?.invoke()
     }
     /** The tunnel is what is counted (tun2socks keeps the figures); proxy mode has none. */
-    override val countsTraffic: Boolean get() = _connectionMode.value == AndroidConnectionMode.Tun
+    override val countsTraffic: Boolean get() = true
     override suspend fun readTraffic(): TrafficCounters? = OlcboxVpnState.readTraffic()
     val connectionMode: StateFlow<AndroidConnectionMode> = _connectionMode.asStateFlow()
     val proxySettings: StateFlow<AndroidSocksProxySettings> = _proxySettings.asStateFlow()
@@ -130,10 +130,10 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
     }
 
     fun selectConnectionMode(mode: AndroidConnectionMode) {
-        _connectionMode.value = mode
+        _connectionMode.value = AndroidConnectionMode.Tun
         scope.launch {
             appContext.vpnPrefDataStore.edit { preferences ->
-                preferences[KEY_ANDROID_CONNECTION_MODE] = mode.value
+                preferences[KEY_ANDROID_CONNECTION_MODE] = AndroidConnectionMode.Tun.value
             }
         }
     }
@@ -314,7 +314,12 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
         return OlcRtcConnectionChecker.ping(
             locationConfig = locationConfig,
             deviceId = deviceIdentityProvider.hwid().orEmpty(),
-            dtlsProfile = olcrtcDtlsProfile()
+            dtlsProfile = olcrtcDtlsProfile(),
+            providerToken = if (config.bypassProvider == LocationConfig.PROVIDER_VKCALLS) {
+                AndroidVkAuthStore.token(appContext)
+            } else {
+                ""
+            }
         )
     }
 
@@ -369,10 +374,16 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
     }.getOrDefault(emptyList())
 
     override suspend fun checkConnection(locationConfig: LocationConfig): Long? {
+        val config = locationConfig.normalized()
         return OlcRtcConnectionChecker.check(
             locationConfig = locationConfig,
             deviceId = deviceIdentityProvider.hwid().orEmpty(),
-            dtlsProfile = olcrtcDtlsProfile()
+            dtlsProfile = olcrtcDtlsProfile(),
+            providerToken = if (config.bypassProvider == LocationConfig.PROVIDER_VKCALLS) {
+                AndroidVkAuthStore.token(appContext)
+            } else {
+                ""
+            }
         )
     }
 

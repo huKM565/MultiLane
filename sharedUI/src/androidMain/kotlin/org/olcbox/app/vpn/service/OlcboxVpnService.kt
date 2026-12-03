@@ -78,6 +78,7 @@ import org.olcbox.app.data.identity.PersistentDeviceIdentityProvider
 import org.olcbox.app.data.model.LocationBundleV4
 import org.olcbox.app.data.model.LocationConfig
 import org.olcbox.app.data.model.RoutingMode
+import org.olcbox.app.vpn.AndroidVkAuthStore
 import org.olcbox.app.net.UpstreamDns
 import org.olcbox.app.data.repository.LocationsRepository
 import org.olcbox.app.net.AndroidCoreProcess
@@ -516,41 +517,12 @@ class OlcboxVpnService : VpnService() {
             runBlocking { applicationContext.vpnPrefDataStore.data.first() }
         }.getOrNull()
 
-        val socksPort = if (intent.hasExtra(OlcboxVpnActions.EXTRA_SOCKS_PORT)) {
-            intent.getIntExtra(
-                OlcboxVpnActions.EXTRA_SOCKS_PORT,
-                AndroidSocksProxySettings.DEFAULT_PORT
-            )
-        } else {
-            preferences?.get(KEY_ANDROID_SOCKS_PORT)
-        }
-
-        val rawHost = AndroidSocksProxySettings.sanitizeHost(
-            intent.getStringExtra(OlcboxVpnActions.EXTRA_SOCKS_HOST)
-                ?: preferences?.get(KEY_ANDROID_SOCKS_HOST)
-        )
-        val rawUsername = (
-            intent.getStringExtra(OlcboxVpnActions.EXTRA_SOCKS_USERNAME)
-                ?: preferences?.get(KEY_ANDROID_SOCKS_USERNAME)
-            ).orEmpty().trim()
-        val rawPassword = (
-            intent.getStringExtra(OlcboxVpnActions.EXTRA_SOCKS_PASSWORD)
-                ?: preferences?.get(KEY_ANDROID_SOCKS_PASSWORD)
-            ).orEmpty().trim()
-        val hasCreds = rawUsername.isNotEmpty() && rawPassword.isNotEmpty()
         return StartOptions(
-            connectionMode = AndroidConnectionMode.fromValue(
-                intent.getStringExtra(OlcboxVpnActions.EXTRA_CONNECTION_MODE)
-                    ?: preferences?.get(KEY_ANDROID_CONNECTION_MODE)
-            ),
-            socksListenHost = if (hasCreds) rawHost else AndroidSocksProxySettings.connectHost(rawHost),
-            socksListenPort = AndroidSocksProxySettings.sanitizePort(socksPort),
-            socksUsername = rawUsername.ifBlank {
-                "olcbox" + UUID.randomUUID().toString().replace("-", "").take(8)
-            },
-            socksPassword = rawPassword.ifBlank {
-                UUID.randomUUID().toString().replace("-", "").take(24)
-            },
+            connectionMode = AndroidConnectionMode.Tun,
+            socksListenHost = AndroidSocksProxySettings.DEFAULT_HOST,
+            socksListenPort = freeLoopbackPort(),
+            socksUsername = "olcbox" + UUID.randomUUID().toString().replace("-", "").take(8),
+            socksPassword = UUID.randomUUID().toString().replace("-", "").take(24),
             splitTunnelMode = AndroidSplitTunnelMode.fromValue(
                 intent.getStringExtra(OlcboxVpnActions.EXTRA_SPLIT_TUNNEL_MODE)
                     ?: preferences?.get(KEY_ANDROID_SPLIT_TUNNEL_MODE)
@@ -1556,7 +1528,7 @@ class OlcboxVpnService : VpnService() {
      */
     private fun freeLoopbackPort(): Int = runCatching {
         ServerSocket(0, 1, InetAddress.getByName(AndroidSocksProxySettings.DEFAULT_HOST)).use { it.localPort }
-    }.getOrDefault(SingBoxConfig.SINGBOX_SOCKS_PORT)
+    }.getOrDefault((49152..60999).random())
 
     /**
      * The login the SOCKS server behind the tun demands, as (username, password):
@@ -1653,6 +1625,7 @@ class OlcboxVpnService : VpnService() {
                 )
                 runtime.setUDP(false)
                 runtime.setProvider(paths[index].provider)
+                runtime.setProviderToken(providerTokenFor(paths[index].provider))
                 runtime.setTransport(paths[index].transport)
                 runtime.setRoom(paths[index].room)
                 runtime.setDeviceID(deviceId)
@@ -1709,6 +1682,7 @@ class OlcboxVpnService : VpnService() {
             }
             unbindProcessFromNetwork()
             stopMobileAndWait()
+            sessionCorePort.release()
             if (!staleRequest && setErrorOnFailure) {
                 setStatus(VpnStatus.Error(message))
                 updateNotification("Connection failed")
@@ -1718,6 +1692,14 @@ class OlcboxVpnService : VpnService() {
             if (!keepProcessBound || olcRtcBond?.isRunning() != true || activeCorePort == null) {
                 unbindProcessFromNetwork()
             }
+        }
+    }
+
+    private fun providerTokenFor(provider: String): String {
+        return if (LocationConfig.normalizeProvider(provider) == LocationConfig.PROVIDER_VKCALLS) {
+            AndroidVkAuthStore.token(this)
+        } else {
+            ""
         }
     }
 
@@ -1732,7 +1714,8 @@ class OlcboxVpnService : VpnService() {
         val config = location.normalized()
         return try {
             installMobileCallbacks()
-            val targetSocksPort = socksListenPort
+            val targetSocksPort = sessionCorePort.acquire()
+            socksListenPort = targetSocksPort
             val deviceId = deviceIdentityProvider.hwid().orEmpty()
             resetRtcHealthState()
 
@@ -1752,6 +1735,7 @@ class OlcboxVpnService : VpnService() {
             )
             lastMobileProvider = config.bypassProvider
             olcrtc.setProvider(config.bypassProvider)
+            olcrtc.setProviderToken(providerTokenFor(config.bypassProvider))
             olcrtc.setRoom(config.id)
             olcrtc.setDeviceID(deviceId)
             olcrtc.setKey(config.key)
@@ -1787,6 +1771,7 @@ class OlcboxVpnService : VpnService() {
             }
             unbindProcessFromNetwork()
             stopMobileAndWait()
+            sessionCorePort.release()
             if (!staleRequest && setErrorOnFailure) {
                 setStatus(VpnStatus.Error(message))
                 updateNotification("Connection failed")
@@ -3452,8 +3437,6 @@ class OlcboxVpnService : VpnService() {
         const val ACTION_START_VPN = OlcboxVpnActions.ACTION_START_VPN
         const val ACTION_STOP_VPN = OlcboxVpnActions.ACTION_STOP_VPN
 
-        private const val LOCAL_SOCKS_PORT_BASE = 10818
-        private const val LOCAL_SOCKS_PORT_MAX = 10858
         private const val MOBILE_READY_TIMEOUT_MS = 25_000L
         /**
          * How long olcRTC may take to come up: the room's auth, the call's own

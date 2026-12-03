@@ -88,7 +88,7 @@
     <string name="connection_mode_local_socks">Local SOCKS5 / HTTP proxy</string>
     <string name="connection_mode_proxy">Proxy</string>
     <string name="connection_not_connected">Not connected</string>
-    <string name="connection_settings_android_value">TUN, SOCKS5 / HTTP proxy, and app routing</string>
+    <string name="connection_settings_android_value">TUN and app routing</string>
     <string name="connection_settings_title">Connection Settings</string>
     <string name="connection_system_tunnel">System-wide tunnel</string>
     <string name="connection_tun_mode">TUN mode</string>

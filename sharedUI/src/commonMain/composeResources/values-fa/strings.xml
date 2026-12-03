@@ -88,7 +88,7 @@
     <string name="connection_mode_local_socks">پراکسی محلی SOCKS5 / HTTP</string>
     <string name="connection_mode_proxy">پراکسی</string>
     <string name="connection_not_connected">متصل نیست</string>
-    <string name="connection_settings_android_value">TUN، پراکسی SOCKS5 / HTTP و مسیریابی برنامه‌ها</string>
+    <string name="connection_settings_android_value">TUN و مسیریابی برنامه‌ها</string>
     <string name="connection_settings_title">تنظیمات اتصال</string>
     <string name="connection_system_tunnel">تونل سراسری سیستم</string>
     <string name="connection_tun_mode">حالت TUN</string>

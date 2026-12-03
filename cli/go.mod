@@ -2,7 +2,7 @@ module github.com/ghostlane-project/ghostlane/cli
 
 go 1.26.3
 
-replace github.com/openlibrecommunity/olcrtc => github.com/huKM565/MeetPipe v0.0.0-20261201181638-eee26638df83
+replace github.com/openlibrecommunity/olcrtc => github.com/huKM565/MeetPipe v0.0.0-20261203123546-6bcdda23eb01
 
 // sing-box v1.13.14 with scripts/patches/sing-box-reality-hello.patch, the tree
 // every Ghostlane build compiles: `make singbox-src` writes it

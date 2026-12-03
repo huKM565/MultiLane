@@ -5,8 +5,6 @@ enum class AndroidConnectionMode(val value: String) {
     Proxy("proxy");
 
     companion object {
-        fun fromValue(value: String?): AndroidConnectionMode {
-            return entries.firstOrNull { it.value == value } ?: Tun
-        }
+        fun fromValue(value: String?): AndroidConnectionMode = Tun
     }
 }

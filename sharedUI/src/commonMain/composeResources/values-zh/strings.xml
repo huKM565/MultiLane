@@ -88,7 +88,7 @@
     <string name="connection_mode_local_socks">本地 SOCKS5 / HTTP 代理</string>
     <string name="connection_mode_proxy">代理</string>
     <string name="connection_not_connected">未连接</string>
-    <string name="connection_settings_android_value">TUN、SOCKS5 / HTTP 代理和应用分流</string>
+    <string name="connection_settings_android_value">TUN 和应用分流</string>
     <string name="connection_settings_title">连接设置</string>
     <string name="connection_system_tunnel">全局隧道</string>
     <string name="connection_tun_mode">TUN 模式</string>

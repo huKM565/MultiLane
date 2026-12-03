@@ -13,12 +13,18 @@ internal object OlcRtcConnectionChecker {
     // The checker's own engine, so a probe never touches the service's.
     private val runtime: OlcrtcRuntime by lazy { Mobile.new_() }
 
-    suspend fun check(locationConfig: LocationConfig, deviceId: String, dtlsProfile: String = OlcrtcDtls.OFF): Long? {
+    suspend fun check(
+        locationConfig: LocationConfig,
+        deviceId: String,
+        dtlsProfile: String = OlcrtcDtls.OFF,
+        providerToken: String = ""
+    ): Long? {
         return withContext(Dispatchers.IO) {
             val config = locationConfig.normalized()
             if (!config.isComplete()) return@withContext null
             // A probe takes the runtime's profile with the rest of its defaults.
             runtime.setDTLSProfile(dtlsProfile)
+            runtime.setProviderToken(providerToken)
 
             repeat(CONNECTION_CHECK_ATTEMPTS) {
                 val socksPort = allocateLocalPort()
@@ -46,11 +52,17 @@ internal object OlcRtcConnectionChecker {
         }
     }
 
-    suspend fun ping(locationConfig: LocationConfig, deviceId: String, dtlsProfile: String = OlcrtcDtls.OFF): Long? {
+    suspend fun ping(
+        locationConfig: LocationConfig,
+        deviceId: String,
+        dtlsProfile: String = OlcrtcDtls.OFF,
+        providerToken: String = ""
+    ): Long? {
         return withContext(Dispatchers.IO) {
             val config = locationConfig.normalized()
             if (!config.isComplete()) return@withContext null
             runtime.setDTLSProfile(dtlsProfile)
+            runtime.setProviderToken(providerToken)
 
             repeat(HTTP_PING_ATTEMPTS) {
                 val socksPort = allocateLocalPort()

@@ -324,10 +324,9 @@ internal fun AppSettingsSheet(
             }
 
             is AppSettingsRoute.AppList -> AppSettingsRoute.SplitTunneling
-            AppSettingsRoute.ConnectionMode,
-            AppSettingsRoute.SocksProxy,
             AppSettingsRoute.Routing,
-            AppSettingsRoute.SplitTunneling -> AppSettingsRoute.ConnectionSettings
+            AppSettingsRoute.SplitTunneling,
+            AppSettingsRoute.VkAuth -> AppSettingsRoute.ConnectionSettings
 
             else -> AppSettingsRoute.Hub
         }
@@ -405,35 +404,17 @@ internal fun AppSettingsSheet(
 
                     AppSettingsRoute.ConnectionSettings -> ConnectionSettingsContent(
                         selectedMode = selectedMode,
-                        proxySettings = proxySettings,
                         splitTunnelSettings = splitTunnelSettings,
                         enabled = enabled,
                         onBack = { route = AppSettingsRoute.Hub },
-                        onConnectionModeClick = { route = AppSettingsRoute.ConnectionMode },
-                        onProxySettingsClick = { route = AppSettingsRoute.SocksProxy },
                         routingSettings = routingSettings,
                         onRoutingClick = { route = AppSettingsRoute.Routing },
                         onSplitTunnelingClick = { route = AppSettingsRoute.SplitTunneling },
+                        onVkAuthClick = { route = AppSettingsRoute.VkAuth },
                         onChromeDtlsChanged = { onRoutingSettingsChanged(routingSettings.copy(olcrtcChromeDtls = it)) },
                         onBondPacketMuxChanged = { onRoutingSettingsChanged(routingSettings.copy(bondPacketMux = it)) },
                         availableBondRooms = availableBondRooms,
                         onBondMaxRoomsChanged = { onRoutingSettingsChanged(routingSettings.copy(bondMaxRooms = it)) }
-                    )
-
-                    AppSettingsRoute.ConnectionMode -> ConnectionModeSettingsContent(
-                        selectedMode = selectedMode,
-                        enabled = enabled,
-                        onBack = { route = AppSettingsRoute.ConnectionSettings },
-                        onModeSelected = onModeSelected
-                    )
-
-                    AppSettingsRoute.SocksProxy -> SocksProxySettingsContent(
-                        proxySettings = proxySettings,
-                        enabled = enabled,
-                        isConnectionActive = isConnectionActive,
-                        onBack = { route = AppSettingsRoute.ConnectionSettings },
-                        onProxySettingsSaved = onProxySettingsSaved,
-                        onProxyPasswordRegenerated = onProxyPasswordRegenerated
                     )
 
                     AppSettingsRoute.Routing -> RoutingSettingsScreen(
@@ -441,6 +422,10 @@ internal fun AppSettingsSheet(
                         enabled = enabled,
                         onBack = { route = AppSettingsRoute.ConnectionSettings },
                         onChanged = onRoutingSettingsChanged
+                    )
+
+                    AppSettingsRoute.VkAuth -> VkAuthSettingsContent(
+                        onBack = { route = AppSettingsRoute.ConnectionSettings }
                     )
 
                     AppSettingsRoute.SplitTunneling -> SplitTunnelingSettingsContent(
@@ -586,15 +571,13 @@ private fun AppSettingsHubContent(
 @Composable
 private fun ConnectionSettingsContent(
     selectedMode: AndroidConnectionMode,
-    proxySettings: AndroidSocksProxySettings,
     splitTunnelSettings: AndroidSplitTunnelSettings,
     enabled: Boolean,
     onBack: () -> Unit,
-    onConnectionModeClick: () -> Unit,
-    onProxySettingsClick: () -> Unit,
     routingSettings: RoutingSettings,
     onRoutingClick: () -> Unit,
     onSplitTunnelingClick: () -> Unit,
+    onVkAuthClick: () -> Unit,
     onChromeDtlsChanged: (Boolean) -> Unit,
     onBondPacketMuxChanged: (Boolean) -> Unit,
     availableBondRooms: Int,
@@ -616,17 +599,6 @@ private fun ConnectionSettingsContent(
         Spacer(Modifier.height(20.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsNavigationRow(
-                title = stringResource(Res.string.connection_mode),
-                value = selectedMode.settingsSummary(),
-                icon = selectedMode.icon(),
-                enabled = enabled,
-                onClick = onConnectionModeClick
-            )
-            // Android's own always-on: the system starts the VPN at boot and
-            // brings it back when it drops, and "Block connections without VPN"
-            // sits beside it. Both are the system's to set, on its VPN screen;
-            // what the row can do is say what a running service read there.
             val context = LocalContext.current
             val systemVpnMode by OlcboxVpnState.systemVpnMode.collectAsState()
             SettingsNavigationRow(
@@ -666,16 +638,6 @@ private fun ConnectionSettingsContent(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
-            // Editing the local proxy credentials/port is plumbing: admin-only.
-            if (AdminState.configuratorVisible) {
-                SettingsNavigationRow(
-                    title = stringResource(Res.string.socks_proxy),
-                    value = "${proxySettings.host}:${proxySettings.port}",
-                    icon = PkIcons.Public,
-                    enabled = enabled,
-                    onClick = onProxySettingsClick
-                )
-            }
             SettingsNavigationRow(
                 title = stringResource(Res.string.settings_routing),
                 value = routingSettings.mode.localizedHubSummary(),
@@ -689,6 +651,14 @@ private fun ConnectionSettingsContent(
                 icon = PkIcons.Apps,
                 enabled = enabled,
                 onClick = onSplitTunnelingClick
+            )
+            val vkAuthState = remember(Unit) { org.olcbox.app.vpn.AndroidVkAuthStore.load(context) }
+            SettingsNavigationRow(
+                title = "VK Calls",
+                value = if (vkAuthState.isAuthorized) vkAuthState.label else "Не авторизован",
+                icon = Icons.Rounded.Person,
+                enabled = enabled,
+                onClick = onVkAuthClick
             )
             OlcrtcHandshakeRow(
                 checked = routingSettings.olcrtcChromeDtls,
@@ -2420,10 +2390,9 @@ private fun Drawable.toImageBitmap(sizePx: Int): ImageBitmap {
 private sealed class AppSettingsRoute(val depth: Int) {
     object Hub : AppSettingsRoute(0)
     object ConnectionSettings : AppSettingsRoute(1)
-    object ConnectionMode : AppSettingsRoute(1)
-    object SocksProxy : AppSettingsRoute(1)
     object Routing : AppSettingsRoute(1)
     object SplitTunneling : AppSettingsRoute(1)
+    object VkAuth : AppSettingsRoute(1)
     object SubscriptionsSharing : AppSettingsRoute(1)
     object SubscriptionOptions : AppSettingsRoute(1)
     object Updates : AppSettingsRoute(1)
