@@ -5,6 +5,8 @@ import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.olcbox.app.data.model.LocationConfig
+import org.olcbox.app.net.LocationKind
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -35,6 +37,17 @@ internal object AndroidVkAuthStore {
     }
 
     fun token(context: Context): String = load(context).token
+
+    fun requiresVkAuth(config: LocationConfig): Boolean {
+        val normalized = config.normalized()
+        if (normalized.kind != LocationKind.Olcrtc) return false
+        if (LocationConfig.normalizeProvider(normalized.bypassProvider) == LocationConfig.PROVIDER_VKCALLS) {
+            return true
+        }
+        return normalized.bondedPaths().any {
+            LocationConfig.normalizeProvider(it.provider) == LocationConfig.PROVIDER_VKCALLS
+        }
+    }
 
     fun save(context: Context, token: String, label: String) {
         prefs(context).edit()

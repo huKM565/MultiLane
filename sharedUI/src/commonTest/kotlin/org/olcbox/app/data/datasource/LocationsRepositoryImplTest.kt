@@ -2929,6 +2929,38 @@ class LocationsRepositoryImplTest {
         assertTrue(report.selectionChanged, "the selection moved off a server that went, and the refresh did not say so")
     }
 
+    @Test
+    fun setLocationBondActiveRoomsUpdatesCountAndPreservesSelectionAndOrder() = runTest {
+        val key = "a".repeat(64)
+        val vless = "vless://11111111-1111-1111-1111-111111111111@127.0.0.1:10000?security=none&encryption=none#VLESS"
+        val input = """
+            olcrtc://vkcalls?vp8channel@nl-1#${key}${'$'}NL1
+            ##rooms: nl-2, nl-3, nl-4
+            ##bond-vless: $vless
+            olcrtc://jitsi?datachannel@fi-1#${key}${'$'}FI1
+            ##rooms: fi-2, fi-3
+            ##bond-vless: $vless
+        """.trimIndent()
+        val source = FakeLocationsDataSource()
+        val repo = LocationsRepositoryImpl(source)
+        assertTrue(repo.importText(input))
+
+        val initial = repo.getAllLocations().map { it.storageId }
+        val firstId = initial[0]
+        val secondId = initial[1]
+        repo.setActiveLocationId(firstId)
+
+        val updated = repo.setLocationBondActiveRooms(secondId, 2)
+        assertEquals(2, updated?.bondActiveRooms)
+        assertEquals(2, updated?.effectiveBondActiveRooms())
+        assertEquals(firstId, repo.getActiveLocationId())
+        assertEquals(initial, repo.getAllLocations().map { it.storageId })
+
+        val reset = repo.setLocationBondActiveRooms(secondId, 3)
+        assertEquals(null, reset?.bondActiveRooms)
+        assertEquals(3, reset?.effectiveBondActiveRooms())
+    }
+
     internal class FakeLocationsDataSource(
         var stored: LocationBundleV4? = null,
         private val legacy: List<Pair<String, String>> = emptyList(),

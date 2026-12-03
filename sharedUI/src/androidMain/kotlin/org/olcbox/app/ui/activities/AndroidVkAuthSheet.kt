@@ -10,7 +10,9 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +46,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import org.olcbox.app.ui.components.kit.PkScreenHeader
 import org.olcbox.app.ui.theme.LocalPkPalette
@@ -314,4 +320,138 @@ private fun VkLoginWebView(
             }
         }
     )
+}
+
+@Composable
+internal fun VkAuthPromptDialog(
+    onDismiss: () -> Unit,
+    onAuthorized: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var manualMode by remember { mutableStateOf(false) }
+    var manualToken by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                PkScreenHeader(title = "Вход в VK", onBack = onDismiss)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (manualMode) "Вставьте токен VK" else "Войдите в VK для подключения",
+                        color = LocalPkPalette.current.textDim,
+                        fontSize = 12.sp
+                    )
+                    TextButton(
+                        onClick = {
+                            manualMode = !manualMode
+                            errorText = null
+                        },
+                        enabled = !busy
+                    ) {
+                        Text(if (manualMode) "Войти через браузер" else "Токен вручную")
+                    }
+                }
+                errorText?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    )
+                }
+                if (busy) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = "Подключаем аккаунт VK…",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                } else if (manualMode) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualToken,
+                            onValueChange = { manualToken = it },
+                            label = { Text("Токен vk1.a… / cuid:… / $…") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                busy = true
+                                errorText = null
+                                scope.launch {
+                                    val res = AndroidVkAuthStore.exchangeAndSave(context, manualToken)
+                                    res.onSuccess {
+                                        busy = false
+                                        onAuthorized()
+                                    }.onFailure {
+                                        busy = false
+                                        errorText = it.message ?: "Не удалось сохранить токен"
+                                    }
+                                }
+                            },
+                            enabled = manualToken.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Сохранить и подключиться")
+                        }
+                    }
+                } else {
+                    VkLoginWebView(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        onTokenCaptured = { tok ->
+                            busy = true
+                            errorText = null
+                            scope.launch {
+                                val res = AndroidVkAuthStore.exchangeAndSave(context, tok)
+                                res.onSuccess {
+                                    busy = false
+                                    onAuthorized()
+                                }.onFailure {
+                                    busy = false
+                                    errorText = it.message ?: "Ошибка авторизации VK"
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
 }

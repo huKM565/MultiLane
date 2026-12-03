@@ -117,7 +117,8 @@ data class HomeBoard(
     val collapsible: Boolean,
     val showSettings: Boolean,
     val showCustomLocation: Boolean,
-    val showGetSubscription: Boolean
+    val showGetSubscription: Boolean,
+    val bondMaxRooms: Int? = null
 )
 
 /** One place for every callback, so the signature below stays readable. */
@@ -147,7 +148,7 @@ data class HomeCallbacks(
     val onAddLocationClick: () -> Unit,
     val onGetSubscriptionClick: () -> Unit,
     val canPing: (LocationConfig) -> Boolean,
-    /** The press of [HomeChrome.secondaryAction]. */
+    val onBondRoomsChanged: (locationId: String, count: Int) -> Unit = { _, _ -> },
     val onSecondaryActionClick: () -> Unit = {}
 )
 
@@ -461,6 +462,8 @@ private fun HomeRoomBoard(board: HomeBoard, callbacks: HomeCallbacks) {
         onDeleteLocationClick = callbacks.onDeleteLocationClick,
         onDeleteSubscriptionClick = callbacks.onDeleteSubscriptionClick,
         onAddSubscriptionClick = callbacks.onAddClick,
-        onAddLocationClick = callbacks.onAddLocationClick
+        onAddLocationClick = callbacks.onAddLocationClick,
+        bondMaxRooms = board.bondMaxRooms,
+        onBondRoomsChanged = callbacks.onBondRoomsChanged
     )
 }

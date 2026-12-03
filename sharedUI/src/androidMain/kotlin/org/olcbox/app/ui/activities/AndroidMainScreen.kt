@@ -67,6 +67,7 @@ import org.olcbox.app.ui.features.locations.LocationViewModel
 import org.olcbox.app.ui.features.locations.subscriptionShareItems
 import org.olcbox.app.ui.navigation.AppScreen
 import org.olcbox.app.vpn.AndroidConnectionMode
+import org.olcbox.app.vpn.AndroidVkAuthStore
 import org.olcbox.app.vpn.AndroidSplitTunnelList
 import org.olcbox.app.vpn.AndroidSplitTunnelMode
 import org.olcbox.app.vpn.AndroidVpnManager
@@ -129,6 +130,8 @@ fun AndroidMainScreen(
     var appSettingsInitialRoute by remember { mutableStateOf(AppSettingsInitialRoute.Hub) }
     var shareSheetPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
     var splitTunnelRestartPending by remember { mutableStateOf(false) }
+    var vkAuthDialogOpen by remember { mutableStateOf(false) }
+    var vkAuthAutoConnect by remember { mutableStateOf(false) }
     val updateSettingsStore = remember(context) {
         AndroidUpdateSettingsStore(context)
     }
@@ -387,22 +390,48 @@ fun AndroidMainScreen(
         navigateHomeFromLocationSettings()
     }
 
+    fun proceedWithToggleVpn() {
+        val prepIntent = if (connectionMode == AndroidConnectionMode.Tun) {
+            VpnService.prepare(context)
+        } else {
+            null
+        }
+        if (prepIntent != null) {
+            pendingVpnAction.value = PendingVpnPermissionAction.Toggle
+            vpnRequestLauncher.launch(prepIntent)
+        } else {
+            viewModel.ToggleVpn()
+        }
+    }
+
+    LaunchedEffect(homeState.failure) {
+        val failureText = homeState.failure?.lowercase().orEmpty()
+        if ((failureText.contains("anonymous calls are disabled") || failureText.contains("api error 960")) &&
+            AndroidVkAuthStore.requiresVkAuth(homeState.configData) &&
+            !vkAuthDialogOpen
+        ) {
+            AndroidVkAuthStore.clear(context)
+            viewModel.dismissFailure()
+            vkAuthAutoConnect = true
+            vkAuthDialogOpen = true
+        }
+    }
+
     OlcboxAppContent(
         homeViewModel = viewModel,
         locationViewModel = locationViewModel,
         currentScreen = currentScreen,
         onNavigate = navigate,
         onToggleClick = {
-            val prepIntent = if (connectionMode == AndroidConnectionMode.Tun) {
-                VpnService.prepare(context)
+            if (!homeState.isVpnConnected &&
+                !homeState.isVpnLoading &&
+                AndroidVkAuthStore.requiresVkAuth(homeState.configData) &&
+                !AndroidVkAuthStore.load(context).isAuthorized
+            ) {
+                vkAuthAutoConnect = true
+                vkAuthDialogOpen = true
             } else {
-                null
-            }
-            if (prepIntent != null) {
-                pendingVpnAction.value = PendingVpnPermissionAction.Toggle
-                vpnRequestLauncher.launch(prepIntent)
-            } else {
-                viewModel.ToggleVpn()
+                proceedWithToggleVpn()
             }
         },
         onImportFileRequested = {
@@ -619,6 +648,23 @@ fun AndroidMainScreen(
             onSplitTunnelAppsSelected = { list: AndroidSplitTunnelList, packages: Set<String> ->
                 vpnManager.setSplitTunnelApps(list, packages)
                 markSplitTunnelChanged()
+            }
+        )
+    }
+
+    if (vkAuthDialogOpen) {
+        VkAuthPromptDialog(
+            onDismiss = {
+                vkAuthDialogOpen = false
+                vkAuthAutoConnect = false
+            },
+            onAuthorized = {
+                val shouldConnect = vkAuthAutoConnect
+                vkAuthDialogOpen = false
+                vkAuthAutoConnect = false
+                if (shouldConnect) {
+                    proceedWithToggleVpn()
+                }
             }
         )
     }

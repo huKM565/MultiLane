@@ -758,6 +758,36 @@ class LocationsRepositoryImpl(
         }
     }
 
+    override suspend fun setLocationBondActiveRooms(storageId: String, activeRooms: Int?): LocationConfig? {
+        return mutationMutex.withLock {
+            val normalizedId = storageId.trim()
+            if (normalizedId.isEmpty()) return@withLock null
+            val bundle = getBundleUnlocked()
+            val index = bundle.locations.indexOfFirst { it.storageId == normalizedId }
+            if (index < 0) return@withLock null
+            val current = bundle.locations[index]
+            val total = current.location.bondedPaths().size
+            val normalizedRooms = when {
+                total <= 1 -> null
+                activeRooms == null -> null
+                activeRooms >= total -> null
+                else -> activeRooms.coerceIn(1, total)
+            }
+            val updatedLocation = current.location.copy(bondActiveRooms = normalizedRooms)
+            val updatedEntry = LocationEntry.from(
+                storageId = current.storageId,
+                location = updatedLocation,
+                subscriptionUrl = current.subscriptionUrl,
+                metadata = current.metadata
+            )
+            val updatedLocations = bundle.locations.toMutableList().apply {
+                set(index, updatedEntry)
+            }
+            saveBundleUnlocked(bundle.copy(locations = updatedLocations))
+            updatedLocation
+        }
+    }
+
     override suspend fun deleteSubscription(subscriptionUrl: String): Int {
         val normalizedUrl = subscriptionUrl.trim()
         if (normalizedUrl.isBlank()) return 0

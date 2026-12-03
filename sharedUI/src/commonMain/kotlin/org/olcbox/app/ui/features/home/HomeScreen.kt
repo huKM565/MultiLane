@@ -605,7 +605,8 @@ fun HomeScreen(
             collapsible = subscriptionSettings.collapsible,
             showSettings = admin,
             showCustomLocation = canCreateCustomLocation,
-            showGetSubscription = showGetSubscription
+            showGetSubscription = showGetSubscription,
+            bondMaxRooms = routingSettings.bondMaxRooms
         ),
         callbacks = HomeCallbacks(
             // Hidden admin gesture: 7 taps on the brand within ~3s.
@@ -740,8 +741,11 @@ fun HomeScreen(
             onAddLocationClick = onAddLocation,
             onGetSubscriptionClick = onGetSubscriptionClick,
             canPing = { config -> viewModel.canPing(config) },
-            // Ends the hold: the platform is holding the tunnel (Reconnecting),
-            // which a toggle stops.
+            onBondRoomsChanged = { id, count ->
+                viewModel.updateLocationBondRooms(id, count) {
+                    locationViewModel.loadLocations()
+                }
+            },
             onSecondaryActionClick = { onToggleClick() }
         ),
         scrollState = scrollState,

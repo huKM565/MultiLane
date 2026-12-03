@@ -269,7 +269,10 @@ fun PkRoomCard(
      * screen the admin gate hides.
      */
     trailing: (@Composable () -> Unit)? = null,
-    bondRoomStates: List<org.olcbox.app.vpn.BondRoomStatus>? = null
+    bondRoomStates: List<org.olcbox.app.vpn.BondRoomStatus>? = null,
+    bondActiveRooms: Int = 0,
+    bondTotalRooms: Int = 0,
+    onBondRoomsChanged: ((Int) -> Unit)? = null
 ) {
     val palette = LocalPkPalette.current
     val background by animateColorAsState(
@@ -414,13 +417,81 @@ fun PkRoomCard(
             }
         }
 
-        // Said where the seats would be, because their absence is the symptom the
-        // user sees first — and said at all, because silence here is what makes a
-        // revoked key look like a broken app.
-        //
-        // On as many lines as they take. Each of these is the reason a card will
-        // not connect and what to do about it; cut after "KEY NO LONGER VALID ·"
-        // it is half a reason and no instruction.
+        if (bondTotalRooms > 1 && onBondRoomsChanged != null) {
+            val activeCount = bondActiveRooms.coerceIn(1, bondTotalRooms)
+            val canDecrease = activeCount > 1
+            val canIncrease = activeCount < bondTotalRooms
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Комнат",
+                    style = pkMono(10, 0.6),
+                    color = palette.textDim
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (canDecrease) MaterialTheme.colorScheme.surfaceContainerHigh
+                                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable(enabled = canDecrease, role = Role.Button) {
+                                onBondRoomsChanged(activeCount - 1)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "−",
+                            style = pkMono(13, 0.0).copy(fontWeight = FontWeight.Bold),
+                            color = if (canDecrease) MaterialTheme.colorScheme.onSurface else palette.textMuted.copy(alpha = 0.4f)
+                        )
+                    }
+                    Text(
+                        text = "$activeCount / $bondTotalRooms",
+                        style = pkMono(11, 0.4).copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (canIncrease) MaterialTheme.colorScheme.surfaceContainerHigh
+                                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable(enabled = canIncrease, role = Role.Button) {
+                                onBondRoomsChanged(activeCount + 1)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+",
+                            style = pkMono(13, 0.0).copy(fontWeight = FontWeight.Bold),
+                            color = if (canIncrease) MaterialTheme.colorScheme.onSurface else palette.textMuted.copy(alpha = 0.4f)
+                        )
+                    }
+                }
+            }
+        }
+
         if (keyGone) {
             Text(
                 text = pkTied(stringResource(Res.string.board_key_gone_caps)),

@@ -402,6 +402,8 @@ fun RoomBoard(
     onDeleteSubscriptionClick: (String) -> Unit,
     onAddSubscriptionClick: () -> Unit,
     onAddLocationClick: () -> Unit,
+    bondMaxRooms: Int? = null,
+    onBondRoomsChanged: (locationId: String, count: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     if (model.isEmpty) {
@@ -508,7 +510,9 @@ fun RoomBoard(
                                     { onLocationSettingsClick(location.storageId) }
                                 } else {
                                     null
-                                }
+                                },
+                                bondMaxRooms = bondMaxRooms,
+                                onBondRoomsChanged = onBondRoomsChanged
                             )
                         }
                     }
@@ -545,7 +549,9 @@ fun RoomBoard(
                         // because the user typed it in, and until now the only way
                         // to take it back out was a gesture nothing announces and
                         // a settings screen the admin gate can hide entirely.
-                        onDelete = { onDeleteLocationClick(location.storageId) }
+                        onDelete = { onDeleteLocationClick(location.storageId) },
+                        bondMaxRooms = bondMaxRooms,
+                        onBondRoomsChanged = onBondRoomsChanged
                     )
                 }
             }
@@ -598,11 +604,15 @@ private fun BoardRoomCard(
     onPinToggle: () -> Unit,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    bondMaxRooms: Int? = null,
+    onBondRoomsChanged: (locationId: String, count: Int) -> Unit = { _, _ -> }
 ) {
     val (emoji, name) = locationDisplayParts(location)
     val connectedHere = selected && isConnected
     val config = location.config
+    val bondTotalRooms = config?.bondedPaths()?.size ?: 0
+    val bondActiveRooms = config?.effectiveBondActiveRooms(bondMaxRooms) ?: 0
     PkRoomCard(
         title = name,
         tag = transportTag(config),
@@ -610,6 +620,13 @@ private fun BoardRoomCard(
         selected = selected,
         connectedHere = connectedHere,
         bondRoomStates = bondRoomStates.takeIf { selected },
+        bondActiveRooms = bondActiveRooms,
+        bondTotalRooms = bondTotalRooms,
+        onBondRoomsChanged = if (bondTotalRooms > 1) {
+            { count -> onBondRoomsChanged(location.storageId, count) }
+        } else {
+            null
+        },
         keyGone = keyGone,
         notice = TransportMismatch.caption(config, location.metadata, stringResource(Res.string.mismatch_caption_caps)),
         wire = wireShape(config, boardWords()),

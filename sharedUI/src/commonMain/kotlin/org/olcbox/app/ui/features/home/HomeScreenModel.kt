@@ -108,6 +108,7 @@ class HomeScreenViewModel(
      */
     val connectedSince get() = vpnManager.connectedSince
     val bondRoomStates get() = vpnManager.bondRoomStates
+    private var bondRoomsRestartJob: Job? = null
 
     fun replayBondRoomState() {
         vpnManager.requestBondRoomState()
@@ -736,6 +737,31 @@ class HomeScreenViewModel(
     private fun updateLocationConfig(block: (LocationConfig) -> LocationConfig) {
         _state.update { it.copy(configData = block(it.configData)) }
     }
+
+    fun updateLocationBondRooms(storageId: String, count: Int, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            val updated = locationsRepository.setLocationBondActiveRooms(storageId, count) ?: return@launch
+            val isActiveLocation = locationsRepository.getActiveLocationId() == storageId
+            if (isActiveLocation) {
+                updateLocationConfig { updated }
+            }
+            val currentLimit = _routingSettings.value.bondMaxRooms
+            if (currentLimit != null && currentLimit < updated.effectiveBondActiveRooms()) {
+                val cleared = _routingSettings.value.copy(bondMaxRooms = null)
+                _routingSettings.value = cleared
+                locationsRepository.saveRoutingSettings(cleared)
+            }
+            onSaved()
+            if (isActiveLocation && _state.value.isVpnConnected) {
+                bondRoomsRestartJob?.cancel()
+                bondRoomsRestartJob = viewModelScope.launch {
+                    delay(700L)
+                    restartVpnIfRunning()
+                }
+            }
+        }
+    }
+
     fun suggestedLogsFileName(): String = "multilane-logs.txt"
 
     /** What a sheet copies for the user: the platform's clipboard, with no message of its own. */

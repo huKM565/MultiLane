@@ -68,6 +68,7 @@ interface LocationsRepository {
     suspend fun deleteSubscription(subscriptionUrl: String): Int
     suspend fun saveLocation(storageId: String, location: LocationConfig)
     suspend fun loadLocation(storageId: String): LocationConfig?
+    suspend fun setLocationBondActiveRooms(storageId: String, activeRooms: Int?): LocationConfig?
     suspend fun deleteLocation(storageId: String)
     suspend fun getAllLocations(): List<LocationEntry>
 
