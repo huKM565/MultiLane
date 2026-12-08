@@ -804,6 +804,10 @@ class DesktopVpnManager(
                 stopDesktopMode(finalStatus = true)
             }
 
+            if (DesktopPaths.os == DesktopOs.Linux) {
+                runCatching { LinuxPrivilege.closeSession() }
+            }
+
             scope.cancel()
         }
         runCatching { Runtime.getRuntime().removeShutdownHook(lanShutdownHook) }
@@ -1744,8 +1748,12 @@ class DesktopVpnManager(
         return LineConfigs.shapeOf(spec, coreRouting) != CoreShape.Xray
     }
 
-    private fun bondSupervisorPrivilege(desktopMode: DesktopMode): (List<String>) -> List<String> =
-        if (desktopMode == DesktopMode.LinuxTun) LinuxPrivilege::command else { command -> command }
+    private fun bondSupervisorLauncher(desktopMode: DesktopMode): (List<String>) -> Process =
+        if (desktopMode == DesktopMode.LinuxTun) {
+            { command -> LinuxPrivilege.startProcess(command) }
+        } else {
+            LinuxBondSupervisor.defaultProcessLauncher
+        }
 
     private suspend fun startDesktopBond(
         location: LocationConfig,
@@ -1848,7 +1856,8 @@ class DesktopVpnManager(
                 binary = binary,
                 configPaths = linuxConfigs,
                 runtimeDir = runtime,
-                privilege = bondSupervisorPrivilege(desktopMode),
+                privilege = { it },
+                launcher = bondSupervisorLauncher(desktopMode),
                 singleProcessPool = true,
             )
             linuxSupervisor = supervisor
@@ -1870,7 +1879,7 @@ class DesktopVpnManager(
             linuxConfigs.indices.forEach { index ->
                 scope.launch { readLinuxRoomLog(index, supervisor, supervisorProcess) }
             }
-            val overallDeadlineMs = System.currentTimeMillis() + CORE_SOCKS_READY_TIMEOUT_MS
+            val overallDeadlineMs = System.currentTimeMillis() + BOND_SOCKS_READY_TIMEOUT_MS
             var settleDeadlineMs = Long.MAX_VALUE
             while (readyRooms.size < started.size) {
                 val now = System.currentTimeMillis()
@@ -2796,22 +2805,19 @@ class DesktopVpnManager(
             addLog("Linux TUN mode starts olcRTC with elevated privileges to bypass the TUN route")
         }
 
-        val processBuilder = ProcessBuilder(
-            if (privileged) LinuxPrivilege.command(command) else command
-        ).redirectErrorStream(true)
-
-        processBuilder.environment()["NO_PROXY"] = "127.0.0.1,localhost"
-        processBuilder.environment()["no_proxy"] = "127.0.0.1,localhost"
-
         val startedProcess = try {
             if (byHelper) {
                 addLog("macOS TUN: the room's engine is run by the tunnel helper, in the group the kill switch lets out")
-                // What it prints, where this app reads it: a file beside its config, the app's own.
                 val said = configPath.resolveSibling("${configPath.fileName}$LINE_OUTPUT_SUFFIX")
                 Files.deleteIfExists(said)
                 Files.createFile(said)
                 macOsTunController.startLine(binary, listOf(configPath.toString()), said)
+            } else if (privileged) {
+                LinuxPrivilege.startProcess(command)
             } else {
+                val processBuilder = ProcessBuilder(command).redirectErrorStream(true)
+                processBuilder.environment()["NO_PROXY"] = "127.0.0.1,localhost"
+                processBuilder.environment()["no_proxy"] = "127.0.0.1,localhost"
                 processBuilder.start()
             }
         } catch (e: Exception) {
@@ -4539,15 +4545,19 @@ class DesktopVpnManager(
         if (target == null) return
         if (!target.isAlive) return
 
-        target.toHandle().descendants().forEach {
-            it.destroy()
+        runCatching {
+            target.toHandle().descendants().forEach {
+                it.destroy()
+            }
         }
 
         target.destroy()
 
         if (!target.waitFor(PROCESS_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            target.toHandle().descendants().forEach {
-                it.destroyForcibly()
+            runCatching {
+                target.toHandle().descendants().forEach {
+                    it.destroyForcibly()
+                }
             }
 
             target.destroyForcibly()
@@ -4600,6 +4610,7 @@ class DesktopVpnManager(
         const val DIAGNOSTICS_TIMEOUT_MS = 2_000L
         const val MAX_LOG_ENTRIES = 5_000
         const val CORE_SOCKS_READY_TIMEOUT_MS = 10_000L
+        const val BOND_SOCKS_READY_TIMEOUT_MS = 20_000L
         const val WINDOWS_TUN_READY_TIMEOUT_MS = 45_000L
         const val WINDOWS_TUN_TOTAL_TIMEOUT_MS = 60_000L
         const val WINDOWS_TUN_START_ATTEMPTS = 3

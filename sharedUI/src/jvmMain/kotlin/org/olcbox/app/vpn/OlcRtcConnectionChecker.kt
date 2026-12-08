@@ -265,15 +265,15 @@ internal object OlcRtcConnectionChecker {
         )
         val configPath = writeOlcRtcClientConfig(command)
 
-        val processBuilder = ProcessBuilder(
-            if (privileged) LinuxPrivilege.command(command.args(configPath)) else command.args(configPath)
-        ).redirectErrorStream(true)
-
-        processBuilder.environment()["NO_PROXY"] = "127.0.0.1,localhost"
-        processBuilder.environment()["no_proxy"] = "127.0.0.1,localhost"
-
         val process = try {
-            processBuilder.start()
+            if (privileged) {
+                LinuxPrivilege.startProcess(command.args(configPath))
+            } else {
+                val processBuilder = ProcessBuilder(command.args(configPath)).redirectErrorStream(true)
+                processBuilder.environment()["NO_PROXY"] = "127.0.0.1,localhost"
+                processBuilder.environment()["no_proxy"] = "127.0.0.1,localhost"
+                processBuilder.start()
+            }
         } catch (e: Exception) {
             runCatching { Files.deleteIfExists(configPath) }
             throw e
@@ -396,15 +396,19 @@ internal object OlcRtcConnectionChecker {
         if (process == null) return
         if (!process.isAlive) return
 
-        process.toHandle().descendants().forEach {
-            it.destroy()
+        runCatching {
+            process.toHandle().descendants().forEach {
+                it.destroy()
+            }
         }
 
         process.destroy()
 
         if (!process.waitFor(PROCESS_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            process.toHandle().descendants().forEach {
-                it.destroyForcibly()
+            runCatching {
+                process.toHandle().descendants().forEach {
+                    it.destroyForcibly()
+                }
             }
 
             process.destroyForcibly()

@@ -68,7 +68,7 @@ internal class LinuxBondSupervisor(
         }
     }
 
-    private companion object {
+    internal companion object {
         val defaultProcessLauncher: (List<String>) -> Process = { command ->
             ProcessBuilder(command)
                 .redirectErrorStream(true)

@@ -170,8 +170,10 @@ private val pendingImportLink = MutableStateFlow<String?>(null)
 
 private fun watchForImportLinks(args: Array<String>) {
     args.firstOrNull { ImportLink.payloadOf(it) != null }?.let { pendingImportLink.value = it }
-    if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
-        Desktop.getDesktop().setOpenURIHandler { event -> pendingImportLink.value = event.uri.toString() }
+    runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
+            Desktop.getDesktop().setOpenURIHandler { event -> pendingImportLink.value = event.uri.toString() }
+        }
     }
 }
 

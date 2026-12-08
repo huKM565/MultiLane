@@ -530,11 +530,7 @@ internal class LinuxTunController(
     }
 
     private suspend fun runPrivilegedCommand(command: List<String>): String = withContext(Dispatchers.IO) {
-        val process = ProcessBuilder(LinuxPrivilege.command(command))
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val exitCode = process.waitFor()
+        val (exitCode, output) = LinuxPrivilege.runCommand(command)
         if (exitCode != 0) {
             error("${command.joinToString(" ")} failed with code $exitCode: $output")
         }
@@ -542,17 +538,15 @@ internal class LinuxTunController(
     }
 
     private fun startPrivilegedProcess(command: List<String>): Process {
-        return ProcessBuilder(LinuxPrivilege.command(command))
-            .redirectErrorStream(true)
-            .start()
+        return LinuxPrivilege.startProcess(command)
     }
 
     private fun stopProcess(process: Process?) {
         if (process == null || !process.isAlive) return
-        process.toHandle().descendants().forEach { it.destroy() }
+        runCatching { process.toHandle().descendants().forEach { it.destroy() } }
         process.destroy()
         if (!process.waitFor(PROCESS_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            process.toHandle().descendants().forEach { it.destroyForcibly() }
+            runCatching { process.toHandle().descendants().forEach { it.destroyForcibly() } }
             process.destroyForcibly()
             process.waitFor(PROCESS_KILL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         }
@@ -1012,6 +1006,8 @@ internal class LinuxTunController(
 }
 
 internal object LinuxPrivilege {
+    private val session = LinuxPrivilegedSession()
+
     fun command(command: List<String>): List<String> {
         if (isRoot()) return command
         val preferred = System.getenv("OLCBOX_LINUX_PRIVILEGE")?.lowercase()
@@ -1023,7 +1019,67 @@ internal object LinuxPrivilege {
         }
     }
 
-    private fun isRoot(): Boolean {
+    fun startProcess(command: List<String>): Process {
+        if (isRoot()) {
+            return ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .apply {
+                    environment()["NO_PROXY"] = "127.0.0.1,localhost"
+                    environment()["no_proxy"] = "127.0.0.1,localhost"
+                }
+                .start()
+        }
+        return session.spawn(command)
+    }
+
+    fun runCommand(command: List<String>): Pair<Int, String> {
+        if (isRoot()) {
+            val process = ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val exitCode = process.waitFor()
+            return exitCode to output
+        }
+        return session.run(command)
+    }
+
+    fun closeSession() {
+        session.close()
+    }
+
+    internal fun elevationPlans(): List<LinuxPrivilegePlan> {
+        val preferred = System.getenv("OLCBOX_LINUX_PRIVILEGE")?.lowercase()?.trim().orEmpty()
+        if (preferred == "sudo") {
+            return listOf(LinuxPrivilegePlan("sudo", listOf("sudo", "-n"), nonInteractive = true))
+        }
+        if (preferred == "pkexec") {
+            return listOf(LinuxPrivilegePlan("pkexec", listOf("pkexec")))
+        }
+        val plans = mutableListOf<LinuxPrivilegePlan>()
+        val hasSudo = executableExists("sudo")
+        if (hasSudo && canSudoNonInteractive()) {
+            plans += LinuxPrivilegePlan("sudo-n", listOf("sudo", "-n"), nonInteractive = true)
+        }
+        if (executableExists("pkexec")) {
+            plans += LinuxPrivilegePlan("pkexec", listOf("pkexec"))
+        }
+        if (hasSudo) {
+            resolveAskpassHelper()?.let { askpass ->
+                plans += LinuxPrivilegePlan(
+                    name = "sudo-askpass",
+                    prefix = listOf("sudo", "-A"),
+                    extraEnv = mapOf("SUDO_ASKPASS" to askpass.toString())
+                )
+            }
+            if (plans.none { it.name == "sudo-n" }) {
+                plans += LinuxPrivilegePlan("sudo-n", listOf("sudo", "-n"), nonInteractive = true)
+            }
+        }
+        return plans
+    }
+
+    internal fun isRoot(): Boolean {
         return runCatching {
             val process = ProcessBuilder("id", "-u")
                 .redirectErrorStream(true)
@@ -1033,11 +1089,61 @@ internal object LinuxPrivilege {
         }.getOrDefault(false)
     }
 
-    private fun executableExists(name: String): Boolean {
+    private fun canSudoNonInteractive(): Boolean {
+        return runCatching {
+            val process = ProcessBuilder("sudo", "-n", "true")
+                .redirectErrorStream(true)
+                .start()
+            process.waitFor(1, TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+    }
+
+    private fun resolveAskpassHelper(): Path? {
+        System.getenv("SUDO_ASKPASS")?.takeIf { it.isNotBlank() }?.let { raw ->
+            val path = Path(raw)
+            if (path.exists() && Files.isExecutable(path)) return path
+        }
+        val standardHelpers = listOf(
+            "ksshaskpass",
+            "lxqt-openssh-askpass",
+            "x11-ssh-askpass",
+            "ssh-askpass"
+        )
+        for (name in standardHelpers) {
+            findExecutable(name)?.let { return it }
+        }
+        val fallbackPaths = listOf(
+            "/usr/lib/ssh/x11-ssh-askpass",
+            "/usr/lib/openssh/gnome-ssh-askpass",
+            "/usr/libexec/openssh/gnome-ssh-askpass",
+            "/usr/lib/ssh/ksshaskpass"
+        )
+        for (raw in fallbackPaths) {
+            val path = Path(raw)
+            if (path.exists() && Files.isExecutable(path)) return path
+        }
+        val scriptBody = when {
+            executableExists("kdialog") -> "#!/bin/sh\nexec kdialog --title 'MultiLane' --password 'MultiLane requires administrator privileges for TUN mode:'\n"
+            executableExists("zenity") -> "#!/bin/sh\nexec zenity --password --title='MultiLane'\n"
+            executableExists("yad") -> "#!/bin/sh\nexec yad --entry --hide-text --title='MultiLane' --text='Administrator password:'\n"
+            else -> null
+        } ?: return null
+        return runCatching {
+            val script = DesktopPaths.appDataDir().resolve("linux-askpass.sh")
+            Files.createDirectories(script.parent)
+            Files.writeString(script, scriptBody)
+            script.toFile().setExecutable(true, true)
+            script
+        }.getOrNull()
+    }
+
+    private fun executableExists(name: String): Boolean = findExecutable(name) != null
+
+    private fun findExecutable(name: String): Path? {
         val path = System.getenv("PATH").orEmpty()
         return path.split(':')
             .filter { it.isNotBlank() }
             .map { Path(it).resolve(name) }
-            .any { it.exists() && Files.isExecutable(it) }
+            .firstOrNull { it.exists() && Files.isExecutable(it) }
     }
 }

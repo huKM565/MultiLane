@@ -674,6 +674,102 @@ if (currentBuildOs.isLinux) {
             cat > "${'$'}target_dir/AppRun" <<'APPRUN'
             #!/bin/sh
             HERE="${'$'}(dirname "${'$'}(readlink -f "${'$'}0")")"
+            export _JAVA_AWT_WM_NONREPARENTING="${'$'}{_JAVA_AWT_WM_NONREPARENTING:-1}"
+
+            if [ "${'$'}(id -u)" -eq 0 ]; then
+              target_uid="${'$'}{SUDO_UID:-${'$'}{PKEXEC_UID:-}}"
+              target_user="${'$'}{SUDO_USER:-}"
+              if [ -z "${'$'}target_user" ] && [ -n "${'$'}target_uid" ]; then
+                target_user="${'$'}(id -un "${'$'}target_uid" 2>/dev/null || true)"
+              fi
+              if [ -n "${'$'}target_user" ] && [ -z "${'$'}target_uid" ]; then
+                target_uid="${'$'}(id -u "${'$'}target_user" 2>/dev/null || true)"
+              fi
+              target_gid=""
+              target_home=""
+              if [ -n "${'$'}target_user" ]; then
+                target_gid="${'$'}(id -g "${'$'}target_user" 2>/dev/null || true)"
+                target_home="${'$'}(getent passwd "${'$'}target_user" 2>/dev/null | cut -d: -f6 || true)"
+                [ -n "${'$'}target_home" ] || target_home="/home/${'$'}target_user"
+              fi
+
+              if [ -n "${'$'}target_uid" ] && { [ -z "${'$'}{DISPLAY:-}" ] || [ -z "${'$'}{XAUTHORITY:-}" ] || [ -z "${'$'}{XDG_RUNTIME_DIR:-}" ]; }; then
+                for envf in /proc/[0-9]*/environ; do
+                  [ -r "${'$'}envf" ] || continue
+                  owner="${'$'}(stat -c '%u' "${'$'}{envf%/environ}" 2>/dev/null || true)"
+                  [ "${'$'}owner" = "${'$'}target_uid" ] || continue
+                  proc_env="${'$'}(tr '\0' '\n' < "${'$'}envf" 2>/dev/null || true)"
+                  p_disp="${'$'}(printf '%s\n' "${'$'}proc_env" | sed -n 's/^DISPLAY=//p' | head -n 1)"
+                  [ -n "${'$'}p_disp" ] || continue
+                  [ -n "${'$'}{DISPLAY:-}" ] || DISPLAY="${'$'}p_disp"
+                  if [ -z "${'$'}{XAUTHORITY:-}" ]; then
+                    p_xauth="${'$'}(printf '%s\n' "${'$'}proc_env" | sed -n 's/^XAUTHORITY=//p' | head -n 1)"
+                    [ -n "${'$'}p_xauth" ] && XAUTHORITY="${'$'}p_xauth"
+                  fi
+                  if [ -z "${'$'}{XDG_RUNTIME_DIR:-}" ]; then
+                    p_xdg="${'$'}(printf '%s\n' "${'$'}proc_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)"
+                    [ -n "${'$'}p_xdg" ] && XDG_RUNTIME_DIR="${'$'}p_xdg"
+                  fi
+                  if [ -z "${'$'}{WAYLAND_DISPLAY:-}" ]; then
+                    p_wl="${'$'}(printf '%s\n' "${'$'}proc_env" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -n 1)"
+                    [ -n "${'$'}p_wl" ] && WAYLAND_DISPLAY="${'$'}p_wl"
+                  fi
+                  break
+                done
+              fi
+
+              if [ -z "${'$'}{DISPLAY:-}" ]; then
+                for sock in /tmp/.X11-unix/X*; do
+                  [ -S "${'$'}sock" ] || continue
+                  DISPLAY=":${'$'}{sock##*/X}"
+                  break
+                done
+              fi
+              if [ -z "${'$'}{XDG_RUNTIME_DIR:-}" ] && [ -n "${'$'}target_uid" ] && [ -d "/run/user/${'$'}target_uid" ]; then
+                XDG_RUNTIME_DIR="/run/user/${'$'}target_uid"
+              fi
+              if [ -z "${'$'}{XAUTHORITY:-}" ]; then
+                for candidate in \
+                  "${'$'}{target_home:+${'$'}target_home/.Xauthority}" \
+                  "${'$'}{target_uid:+/run/user/${'$'}target_uid/gdm/Xauthority}" \
+                  ${'$'}{target_uid:+/run/user/${'$'}target_uid/xauth_*} \
+                  ${'$'}{target_uid:+/run/user/${'$'}target_uid/.mutter-Xwaylandauth.*}; do
+                  [ -n "${'$'}candidate" ] && [ -r "${'$'}candidate" ] || continue
+                  XAUTHORITY="${'$'}candidate"
+                  break
+                done
+              fi
+
+              [ -n "${'$'}{DISPLAY:-}" ] && export DISPLAY
+              [ -n "${'$'}{XAUTHORITY:-}" ] && export XAUTHORITY
+              [ -n "${'$'}{XDG_RUNTIME_DIR:-}" ] && export XDG_RUNTIME_DIR
+              [ -n "${'$'}{WAYLAND_DISPLAY:-}" ] && export WAYLAND_DISPLAY
+
+              if [ -n "${'$'}{DISPLAY:-}" ] && [ -n "${'$'}target_user" ] && command -v xhost >/dev/null 2>&1; then
+                DISPLAY="${'$'}DISPLAY" XAUTHORITY="${'$'}{XAUTHORITY:-}" su -m -s /bin/sh "${'$'}target_user" -c 'xhost +SI:localuser:root >/dev/null 2>&1' || true
+              fi
+
+              has_data_dir=0
+              for arg in "${'$'}@"; do
+                case "${'$'}arg" in
+                  --olcbox-app-data-dir=*) has_data_dir=1 ;;
+                esac
+              done
+              if [ "${'$'}has_data_dir" -eq 0 ] && [ -n "${'$'}target_home" ] && [ -d "${'$'}target_home" ]; then
+                data_dir="${'$'}target_home/.multilane"
+                restore_owner() {
+                  if [ -n "${'$'}target_uid" ] && [ -n "${'$'}target_gid" ] && [ -d "${'$'}data_dir" ]; then
+                    chown -R "${'$'}target_uid:${'$'}target_gid" "${'$'}data_dir" 2>/dev/null || true
+                  fi
+                }
+                trap 'restore_owner' EXIT TERM INT HUP
+                "${'$'}HERE/bin/$desktopPackageName" "--olcbox-app-data-dir=${'$'}data_dir" "${'$'}@"
+                rc=${'$'}?
+                restore_owner
+                exit "${'$'}rc"
+              fi
+            fi
+
             exec "${'$'}HERE/bin/$desktopPackageName" "${'$'}@"
             APPRUN
             chmod +x "${'$'}target_dir/AppRun"
